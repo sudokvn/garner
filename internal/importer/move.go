@@ -195,10 +195,12 @@ func refused(err error) bool {
 }
 
 // removeKept deletes the videos left in SABnzbd's folder after a move
-// whose episodes the library keeps its own files of, as keepBetter decides.
-// It works them out from the folder instead of remembering check's list,
-// so a retry or a restart after a failed move removes them as well. Videos
-// it cannot assign stay for tidy to report.
+// whose episodes the library keeps its own files of, as keepBetter decided:
+// the videos assigned to episodes that the import's plan leaves out. It
+// follows the plan rather than comparing with the library again, which may
+// have changed since the check, as when another import replaced an
+// episode's file while the move waited for a retry. Videos it cannot
+// assign stay for tidy to report.
 func (s *Service) removeKept(ctx context.Context, d *store.Download, job func() (guard.Job, error)) {
 	j, err := job()
 	if err != nil {
@@ -212,14 +214,21 @@ func (s *Service) removeKept(ctx context.Context, d *store.Download, job func() 
 	if err != nil {
 		return
 	}
-	have, err := s.store.SeriesFileTiers(ctx, c.data.Series.ID)
-	if err != nil {
-		return
+	// The plan names its files by the folder sabnzbd.paths maps SABnzbd's
+	// to, the guard by their real path, so the files themselves compare.
+	var planned []os.FileInfo
+	for _, f := range d.Import.Files {
+		if st, err := os.Stat(f.Source); err == nil {
+			planned = append(planned, st)
+		}
 	}
 	for _, f := range videos {
+		st, err := os.Stat(f.Source)
+		if err != nil || slices.ContainsFunc(planned, func(p os.FileInfo) bool { return os.SameFile(p, st) }) {
+			continue
+		}
 		name := strings.TrimSuffix(filepath.Base(f.Source), filepath.Ext(f.Source))
-		m := c.show.Match(release.Parse(name), time.Time{})
-		if m.Kind != match.Episodes || !libraryKeeps(c, d, have, m.Episodes) {
+		if m := c.show.Match(release.Parse(name), time.Time{}); m.Kind != match.Episodes {
 			continue
 		}
 		claimed, err := s.guard.InJob(j, f.Source)
