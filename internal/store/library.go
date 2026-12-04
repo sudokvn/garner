@@ -53,10 +53,12 @@ func (s *Store) summarise(ctx context.Context, now time.Time, only int64, sc *Sc
 		return nil, nil, err
 	}
 	var origins map[int64]fileOrigin
+	var held map[int64]*Download
 	if only > 0 {
 		if origins, err = s.fileOrigins(ctx, only); err != nil {
 			return nil, nil, err
 		}
+		held = heldElsewhere(f)
 	}
 	today := now.Format(time.DateOnly)
 	shows := make([]Show, len(f.series))
@@ -126,6 +128,14 @@ func (s *Store) summarise(ctx context.Context, now time.Time, only int64, sc *Sc
 			if searched && !cleared {
 				st.Summary = search.summary
 			}
+			// A missing episode that a running pack for another episode holds
+			// follows it, unless its own latest download came after the pack.
+			// Only the row changes: the show's counts and focus count the pack
+			// once, for its own episode, and NextRetry stays what the monitor
+			// schedules for this one.
+			if p := held[e.ID]; p != nil && regular && aired && !hasFile && missingState(state) && (d == nil || d.ID < p.ID) {
+				st.State, st.Download = p.EpisodeState(), p
+			}
 			states = append(states, st)
 		}
 		if state == "" || state == EpisodeImported {
@@ -147,6 +157,35 @@ func (s *Store) summarise(ctx context.Context, now time.Time, only int64, sc *Sc
 		}
 	}
 	return shows, states, nil
+}
+
+// heldElsewhere maps each episode that a running download for another
+// episode of its show also holds, such as the rest of a season pack, to
+// the newest such download. Running includes the import until it ends.
+// Only each episode's latest download counts, and downloads from before
+// garner kept their episodes hold none but their own.
+func heldElsewhere(f facts) map[int64]*Download {
+	series := make(map[int64]int64, len(f.episodes))
+	for _, e := range f.episodes {
+		series[e.ID] = e.SeriesID
+	}
+	out := map[int64]*Download{}
+	for _, d := range f.downloads {
+		switch d.EpisodeState() {
+		case EpisodeDownloading, EpisodeProcessing, EpisodeImporting:
+		default:
+			continue
+		}
+		for _, id := range d.Episodes {
+			if id == d.EpisodeID || series[id] != series[d.EpisodeID] {
+				continue
+			}
+			if p := out[id]; p == nil || p.ID < d.ID {
+				out[id] = d
+			}
+		}
+	}
+	return out
 }
 
 // fileOrigin is what the download an imported file came from says about

@@ -124,5 +124,8 @@ func (s *Store) SeasonCandidateLink(ctx context.Context, id int64) (Candidate, i
 	if err := json.Unmarshal([]byte(r.Reasons), &c.Reasons); err != nil {
 		return Candidate{}, 0, fmt.Errorf("season candidate %d reasons: %w", r.ID, err)
 	}
+	if err := json.Unmarshal([]byte(r.Episodes), &c.Episodes); err != nil {
+		return Candidate{}, 0, fmt.Errorf("season candidate %d episodes: %w", r.ID, err)
+	}
 	return c, r.EpisodeID, nil
 }

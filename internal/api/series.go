@@ -270,7 +270,10 @@ type EpisodeStatus struct {
 	ChosenByHand bool       `json:"chosen_by_hand,omitempty"`
 	// Attempts counts the downloads started for the episode.
 	Attempts int `json:"attempts,omitempty"`
-	// Download is the latest download when it explains the state.
+	// Download is the latest download when it explains the state. A
+	// missing episode that a running download for another episode also
+	// holds, such as a season pack, follows that download instead: its
+	// EpisodeID names the episode it runs for, which can cancel it.
 	Download *Download `json:"download,omitempty"`
 	// Summary comes from the latest search; NextRetry is when the monitor
 	// searches again, unset when it does not get the episode.

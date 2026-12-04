@@ -135,7 +135,7 @@ func (s *Service) pickFrom(ctx context.Context, episodeID int64, candidates []st
 // up by name instead of submitting it again.
 func (s *Service) submit(ctx context.Context, episodeID int64, c store.Candidate, manual bool) (store.Download, error) {
 	d, err := s.store.StartDownload(ctx, store.Download{
-		EpisodeID: episodeID, SearchSeason: c.SearchSeason, Title: c.Title, Indexer: c.Indexer, Link: c.Link, Posting: c.Posting, Size: c.Size,
+		EpisodeID: episodeID, SearchSeason: c.SearchSeason, Episodes: c.Episodes, Title: c.Title, Indexer: c.Indexer, Link: c.Link, Posting: c.Posting, Size: c.Size,
 		Verdict: c.Verdict, Tier: c.Tier, Reasons: c.Reasons, Decisive: c.Decisive, Manual: manual,
 	}, s.Now())
 	if err != nil {

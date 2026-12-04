@@ -82,6 +82,7 @@ type Download struct {
 	Posting         string
 	Stopped         string
 	FailureSummary  string
+	Episodes        string
 }
 
 type Episode struct {

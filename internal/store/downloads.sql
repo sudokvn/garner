@@ -4,8 +4,8 @@ WHERE episode_id = ? AND state IN ('submitting', 'queued', 'downloading', 'proce
 
 -- name: InsertDownload :one
 INSERT INTO downloads (episode_id, title, indexer, link, posting, size, verdict, tier, reasons, decisive, manual, replaces, search_season,
-    state, detail, progress, time_left, storage, failure, retryable, stages, created_at, updated_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'submitting', '', 0, '', '', '', 0, '[]', ?, ?)
+    episodes, state, detail, progress, time_left, storage, failure, retryable, stages, created_at, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'submitting', '', 0, '', '', '', 0, '[]', ?, ?)
 RETURNING id;
 
 -- name: GetEpisodeFileTier :one
@@ -52,12 +52,12 @@ SELECT count(*) FROM downloads WHERE episode_id = ? AND state = 'failed' AND cre
 
 -- Candidates of the latest search with their download links, best first.
 -- name: ListCandidateLinks :many
-SELECT c.id, s.episode_id, c.title, c.indexer, c.link, c.posting, c.size, c.verdict, c.tier, c.reasons, c.decisive
+SELECT c.id, s.episode_id, c.title, c.indexer, c.link, c.posting, c.size, c.verdict, c.tier, c.reasons, c.decisive, c.episodes
 FROM candidates c JOIN searches s ON s.id = c.search_id
 WHERE s.episode_id = ? ORDER BY c.rank;
 
 -- name: GetCandidateLink :one
-SELECT c.id, s.episode_id, c.title, c.indexer, c.link, c.posting, c.size, c.verdict, c.tier, c.reasons, c.decisive
+SELECT c.id, s.episode_id, c.title, c.indexer, c.link, c.posting, c.size, c.verdict, c.tier, c.reasons, c.decisive, c.episodes
 FROM candidates c JOIN searches s ON s.id = c.search_id
 WHERE c.id = ?;
 

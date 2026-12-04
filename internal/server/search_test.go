@@ -141,6 +141,12 @@ func TestSearchAndDownload(t *testing.T) {
 			fmt.Fprintf(w, `{"status":true,"nzo_ids":["job-%d"]}`, jobs)
 			return
 		}
+		if r.PostFormValue("mode") == "queue" && r.PostFormValue("name") == "" && jobs >= 2 {
+			// The season pack downloads.
+			fmt.Fprint(w, `{"queue":{"slots":[{"nzo_id":"job-2","filename":"Harbor.Precinct.S01.German.DL.1080p.BluRay-PACK","cat":"tv",`+
+				`"status":"Downloading","percentage":"39","timeleft":"0:10:00"}]}}`)
+			return
+		}
 		fmt.Fprint(w, `{"queue":{"slots":[]},"history":{"slots":[]}}`)
 	}))
 	defer sab.Close()
@@ -183,6 +189,32 @@ func TestSearchAndDownload(t *testing.T) {
 	json.Unmarshal([]byte(body), &pack)
 	if code >= 300 || strings.Contains(body, "SECRET") || pack.EpisodeID != 101 || !strings.HasSuffix(pack.Title, "-PACK") {
 		t.Errorf("season download: %d %s", code, body)
+	}
+	// Every missing episode the pack holds shows its progress, yet it stays
+	// one job, which only the episode it was started for counts.
+	s.downloads.Poll(ctx)
+	show, states, err := st.ShowStatus(ctx, 42, time.Now(), nil)
+	if err != nil || len(states) != 2 {
+		t.Fatalf("show status: %d states, %v", len(states), err)
+	}
+	for _, es := range states {
+		if d := es.Download; es.State != store.EpisodeDownloading || d == nil || d.ID != pack.ID || d.EpisodeID != 101 || d.Progress != 39 {
+			t.Errorf("episode %d: %s with %+v, want downloading at 39%% from the same pack", es.EpisodeID, es.State, d)
+		}
+	}
+	if n := show.Counts[store.EpisodeDownloading]; n != 1 {
+		t.Errorf("show counts %d downloading, want the one job", n)
+	}
+	// Cancelling the pack leaves the episode it did not run for as it was.
+	if code, body := call(http.MethodPost, fmt.Sprintf("/api/v1/downloads/%d/cancel", pack.ID), ""); code != http.StatusOK {
+		t.Fatalf("cancel the pack: %d %s", code, body)
+	}
+	if _, states, err = st.ShowStatus(ctx, 42, time.Now(), nil); err != nil {
+		t.Fatal(err)
+	}
+	if i := slices.IndexFunc(states, func(es store.EpisodeStatus) bool { return es.EpisodeID == 102 }); i < 0 ||
+		states[i].State != store.EpisodeNotSearched || states[i].Download != nil {
+		t.Errorf("after cancelling the pack, episode 102 is %+v; want not searched", states)
 	}
 	if code, _ := call(http.MethodPost, "/api/v1/series/42/seasons/0/search", ""); code != http.StatusBadRequest {
 		t.Errorf("specials: %d", code)

@@ -95,7 +95,7 @@ func (q *Queries) CountOtherDownloadsWithJob(ctx context.Context, arg CountOther
 }
 
 const getCandidateLink = `-- name: GetCandidateLink :one
-SELECT c.id, s.episode_id, c.title, c.indexer, c.link, c.posting, c.size, c.verdict, c.tier, c.reasons, c.decisive
+SELECT c.id, s.episode_id, c.title, c.indexer, c.link, c.posting, c.size, c.verdict, c.tier, c.reasons, c.decisive, c.episodes
 FROM candidates c JOIN searches s ON s.id = c.search_id
 WHERE c.id = ?
 `
@@ -112,6 +112,7 @@ type GetCandidateLinkRow struct {
 	Tier      string
 	Reasons   string
 	Decisive  int64
+	Episodes  string
 }
 
 func (q *Queries) GetCandidateLink(ctx context.Context, id int64) (GetCandidateLinkRow, error) {
@@ -129,12 +130,13 @@ func (q *Queries) GetCandidateLink(ctx context.Context, id int64) (GetCandidateL
 		&i.Tier,
 		&i.Reasons,
 		&i.Decisive,
+		&i.Episodes,
 	)
 	return i, err
 }
 
 const getDownload = `-- name: GetDownload :one
-SELECT id, episode_id, title, indexer, link, size, verdict, tier, manual, state, detail, job_id, progress, time_left, storage, failure, retryable, stages, created_at, updated_at, import_state, import_detail, import_recovery, import_files, import_updated_at, import_notes, reasons, decisive, replaces, acknowledged_at, search_season, posting, stopped, failure_summary FROM downloads WHERE id = ?
+SELECT id, episode_id, title, indexer, link, size, verdict, tier, manual, state, detail, job_id, progress, time_left, storage, failure, retryable, stages, created_at, updated_at, import_state, import_detail, import_recovery, import_files, import_updated_at, import_notes, reasons, decisive, replaces, acknowledged_at, search_season, posting, stopped, failure_summary, episodes FROM downloads WHERE id = ?
 `
 
 func (q *Queries) GetDownload(ctx context.Context, id int64) (Download, error) {
@@ -175,6 +177,7 @@ func (q *Queries) GetDownload(ctx context.Context, id int64) (Download, error) {
 		&i.Posting,
 		&i.Stopped,
 		&i.FailureSummary,
+		&i.Episodes,
 	)
 	return i, err
 }
@@ -192,8 +195,8 @@ func (q *Queries) GetEpisodeFileTier(ctx context.Context, episodeID int64) (stri
 
 const insertDownload = `-- name: InsertDownload :one
 INSERT INTO downloads (episode_id, title, indexer, link, posting, size, verdict, tier, reasons, decisive, manual, replaces, search_season,
-    state, detail, progress, time_left, storage, failure, retryable, stages, created_at, updated_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'submitting', '', 0, '', '', '', 0, '[]', ?, ?)
+    episodes, state, detail, progress, time_left, storage, failure, retryable, stages, created_at, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'submitting', '', 0, '', '', '', 0, '[]', ?, ?)
 RETURNING id
 `
 
@@ -211,6 +214,7 @@ type InsertDownloadParams struct {
 	Manual       int64
 	Replaces     string
 	SearchSeason int64
+	Episodes     string
 	CreatedAt    int64
 	UpdatedAt    int64
 }
@@ -230,6 +234,7 @@ func (q *Queries) InsertDownload(ctx context.Context, arg InsertDownloadParams) 
 		arg.Manual,
 		arg.Replaces,
 		arg.SearchSeason,
+		arg.Episodes,
 		arg.CreatedAt,
 		arg.UpdatedAt,
 	)
@@ -239,7 +244,7 @@ func (q *Queries) InsertDownload(ctx context.Context, arg InsertDownloadParams) 
 }
 
 const listActiveDownloads = `-- name: ListActiveDownloads :many
-SELECT id, episode_id, title, indexer, link, size, verdict, tier, manual, state, detail, job_id, progress, time_left, storage, failure, retryable, stages, created_at, updated_at, import_state, import_detail, import_recovery, import_files, import_updated_at, import_notes, reasons, decisive, replaces, acknowledged_at, search_season, posting, stopped, failure_summary FROM downloads WHERE state IN ('submitting', 'queued', 'downloading', 'processing') ORDER BY id
+SELECT id, episode_id, title, indexer, link, size, verdict, tier, manual, state, detail, job_id, progress, time_left, storage, failure, retryable, stages, created_at, updated_at, import_state, import_detail, import_recovery, import_files, import_updated_at, import_notes, reasons, decisive, replaces, acknowledged_at, search_season, posting, stopped, failure_summary, episodes FROM downloads WHERE state IN ('submitting', 'queued', 'downloading', 'processing') ORDER BY id
 `
 
 func (q *Queries) ListActiveDownloads(ctx context.Context) ([]Download, error) {
@@ -286,6 +291,7 @@ func (q *Queries) ListActiveDownloads(ctx context.Context) ([]Download, error) {
 			&i.Posting,
 			&i.Stopped,
 			&i.FailureSummary,
+			&i.Episodes,
 		); err != nil {
 			return nil, err
 		}
@@ -301,7 +307,7 @@ func (q *Queries) ListActiveDownloads(ctx context.Context) ([]Download, error) {
 }
 
 const listActivity = `-- name: ListActivity :many
-SELECT d.id, d.episode_id, d.title, d.indexer, d.link, d.size, d.verdict, d.tier, d.manual, d.state, d.detail, d.job_id, d.progress, d.time_left, d.storage, d.failure, d.retryable, d.stages, d.created_at, d.updated_at, d.import_state, d.import_detail, d.import_recovery, d.import_files, d.import_updated_at, d.import_notes, d.reasons, d.decisive, d.replaces, d.acknowledged_at, d.search_season, d.posting, d.stopped, d.failure_summary, e.series_id, s.name AS series_name, s.name_eng AS series_name_eng,
+SELECT d.id, d.episode_id, d.title, d.indexer, d.link, d.size, d.verdict, d.tier, d.manual, d.state, d.detail, d.job_id, d.progress, d.time_left, d.storage, d.failure, d.retryable, d.stages, d.created_at, d.updated_at, d.import_state, d.import_detail, d.import_recovery, d.import_files, d.import_updated_at, d.import_notes, d.reasons, d.decisive, d.replaces, d.acknowledged_at, d.search_season, d.posting, d.stopped, d.failure_summary, d.episodes, e.series_id, s.name AS series_name, s.name_eng AS series_name_eng,
     n.season AS season, n.number AS number
 FROM downloads d
 JOIN episodes e ON e.id = d.episode_id
@@ -370,6 +376,7 @@ func (q *Queries) ListActivity(ctx context.Context, since int64) ([]ListActivity
 			&i.Download.Posting,
 			&i.Download.Stopped,
 			&i.Download.FailureSummary,
+			&i.Download.Episodes,
 			&i.SeriesID,
 			&i.SeriesName,
 			&i.SeriesNameEng,
@@ -390,7 +397,7 @@ func (q *Queries) ListActivity(ctx context.Context, since int64) ([]ListActivity
 }
 
 const listCandidateLinks = `-- name: ListCandidateLinks :many
-SELECT c.id, s.episode_id, c.title, c.indexer, c.link, c.posting, c.size, c.verdict, c.tier, c.reasons, c.decisive
+SELECT c.id, s.episode_id, c.title, c.indexer, c.link, c.posting, c.size, c.verdict, c.tier, c.reasons, c.decisive, c.episodes
 FROM candidates c JOIN searches s ON s.id = c.search_id
 WHERE s.episode_id = ? ORDER BY c.rank
 `
@@ -407,6 +414,7 @@ type ListCandidateLinksRow struct {
 	Tier      string
 	Reasons   string
 	Decisive  int64
+	Episodes  string
 }
 
 // Candidates of the latest search with their download links, best first.
@@ -431,6 +439,7 @@ func (q *Queries) ListCandidateLinks(ctx context.Context, episodeID int64) ([]Li
 			&i.Tier,
 			&i.Reasons,
 			&i.Decisive,
+			&i.Episodes,
 		); err != nil {
 			return nil, err
 		}
@@ -446,7 +455,7 @@ func (q *Queries) ListCandidateLinks(ctx context.Context, episodeID int64) ([]Li
 }
 
 const listDownloads = `-- name: ListDownloads :many
-SELECT id, episode_id, title, indexer, link, size, verdict, tier, manual, state, detail, job_id, progress, time_left, storage, failure, retryable, stages, created_at, updated_at, import_state, import_detail, import_recovery, import_files, import_updated_at, import_notes, reasons, decisive, replaces, acknowledged_at, search_season, posting, stopped, failure_summary FROM downloads
+SELECT id, episode_id, title, indexer, link, size, verdict, tier, manual, state, detail, job_id, progress, time_left, storage, failure, retryable, stages, created_at, updated_at, import_state, import_detail, import_recovery, import_files, import_updated_at, import_notes, reasons, decisive, replaces, acknowledged_at, search_season, posting, stopped, failure_summary, episodes FROM downloads
 ORDER BY state IN ('submitting', 'queued', 'downloading', 'processing') DESC, id DESC
 LIMIT ?
 `
@@ -496,6 +505,7 @@ func (q *Queries) ListDownloads(ctx context.Context, limit int64) ([]Download, e
 			&i.Posting,
 			&i.Stopped,
 			&i.FailureSummary,
+			&i.Episodes,
 		); err != nil {
 			return nil, err
 		}
@@ -511,7 +521,7 @@ func (q *Queries) ListDownloads(ctx context.Context, limit int64) ([]Download, e
 }
 
 const listEpisodeDownloads = `-- name: ListEpisodeDownloads :many
-SELECT id, episode_id, title, indexer, link, size, verdict, tier, manual, state, detail, job_id, progress, time_left, storage, failure, retryable, stages, created_at, updated_at, import_state, import_detail, import_recovery, import_files, import_updated_at, import_notes, reasons, decisive, replaces, acknowledged_at, search_season, posting, stopped, failure_summary FROM downloads WHERE episode_id = ? ORDER BY id DESC
+SELECT id, episode_id, title, indexer, link, size, verdict, tier, manual, state, detail, job_id, progress, time_left, storage, failure, retryable, stages, created_at, updated_at, import_state, import_detail, import_recovery, import_files, import_updated_at, import_notes, reasons, decisive, replaces, acknowledged_at, search_season, posting, stopped, failure_summary, episodes FROM downloads WHERE episode_id = ? ORDER BY id DESC
 `
 
 func (q *Queries) ListEpisodeDownloads(ctx context.Context, episodeID int64) ([]Download, error) {
@@ -558,6 +568,7 @@ func (q *Queries) ListEpisodeDownloads(ctx context.Context, episodeID int64) ([]
 			&i.Posting,
 			&i.Stopped,
 			&i.FailureSummary,
+			&i.Episodes,
 		); err != nil {
 			return nil, err
 		}

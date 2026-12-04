@@ -60,7 +60,7 @@ func TestReplaceSeasonCandidate(t *testing.T) {
 				// link alone cannot say which results the user chose it from.
 				if err := st.SaveSearch(ctx, store.Search{EpisodeID: 101, Searched: searched, Candidates: []store.Candidate{
 					first, {Title: episodeTitle, Posting: "e1", Verdict: "accept", Link: "https://indexer.invalid/episode"},
-					{Title: prefix + "A", Posting: "a-episode", Verdict: "accept", Link: "https://indexer.invalid/pack-a-episode"},
+					{Title: prefix + "A", Posting: "a-episode", Verdict: "accept", Link: "https://indexer.invalid/pack-a-episode", Episodes: []int64{101, 102}},
 				}}); err != nil {
 					t.Fatal(err)
 				}
@@ -103,6 +103,12 @@ func TestReplaceSeasonCandidate(t *testing.T) {
 			}
 			if !attempts[0].Manual || attempts[0].State != store.Queued || attempts[0].SearchSeason != source {
 				t.Fatal("the replacement lost the user's choice, its stored search scope or its queued state")
+			}
+			// Both attempts hold the pack's episodes, so episode 102 follows them.
+			for _, a := range attempts {
+				if !slices.Equal(a.Episodes, []int64{101, 102}) {
+					t.Errorf("download %q holds episodes %v, want the pack's 101 and 102", a.Posting, a.Episodes)
+				}
 			}
 			fake.finish(attempts[0].JobID, "Failed", "Aborted, cannot be completed", "")
 			svc.Poll(ctx)

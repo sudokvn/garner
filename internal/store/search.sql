@@ -59,11 +59,11 @@ SELECT id, episode_id, rank, indexer, title, posting, page, size, published, ver
 FROM season_candidates WHERE search_id = ? ORDER BY rank;
 
 -- name: GetSeasonCandidateLink :one
-SELECT c.id, c.episode_id, c.title, c.indexer, c.link, c.posting, c.size, c.verdict, c.tier, c.reasons, c.decisive, s.season
+SELECT c.id, c.episode_id, c.title, c.indexer, c.link, c.posting, c.size, c.verdict, c.tier, c.reasons, c.decisive, c.episodes, s.season
 FROM season_candidates c JOIN season_searches s ON s.id = c.search_id WHERE c.id = ?;
 
 -- Only packs assigned to this episode can replace its failed download,
 -- not packs from the same season that serve other missing episodes.
 -- name: ListSeasonCandidateLinks :many
-SELECT id, title, indexer, link, posting, size, verdict, tier, reasons, decisive
+SELECT id, title, indexer, link, posting, size, verdict, tier, reasons, decisive, episodes
 FROM season_candidates WHERE search_id = ? AND episode_id = ? ORDER BY rank;

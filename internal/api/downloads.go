@@ -26,9 +26,14 @@ type Download struct {
 	// SearchSeason is the source regular season (>0), or zero for an
 	// episode search: specials have no season-pack searches. It stays
 	// with replacements and is internal, like Link.
-	SearchSeason int    `json:"-"`
-	Title        string `json:"title"`
-	Indexer      string `json:"indexer"`
+	SearchSeason int `json:"-"`
+	// Episodes are the episodes the release holds, as its search matched
+	// them, such as every episode of a season pack. Empty for downloads
+	// from before garner kept them: those count for EpisodeID alone.
+	// Internal, like SearchSeason.
+	Episodes []int64 `json:"-"`
+	Title    string  `json:"title"`
+	Indexer  string  `json:"indexer"`
 	// Link holds Prowlarr's API key; it is never sent to clients.
 	Link string `json:"-"`
 	// Posting is the candidate's Posting; internal, like Link.

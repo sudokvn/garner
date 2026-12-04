@@ -48,11 +48,15 @@ func (s *Store) StartDownload(ctx context.Context, d Download, now time.Time) (D
 	if err != nil {
 		return Download{}, err
 	}
+	if d.Episodes == nil {
+		d.Episodes = []int64{}
+	}
 	reasons, _ := json.Marshal(d.Reasons)
+	episodes, _ := json.Marshal(d.Episodes)
 	id, err := q.InsertDownload(ctx, query.InsertDownloadParams{
 		EpisodeID: d.EpisodeID, Title: d.Title, Indexer: d.Indexer, Link: d.Link, Posting: d.Posting, Size: d.Size, Verdict: string(d.Verdict),
 		Tier: d.Tier, Reasons: string(reasons), Decisive: int64(d.Decisive), Manual: boolInt(d.Manual),
-		Replaces: d.Replaces, SearchSeason: int64(d.SearchSeason), CreatedAt: now.Unix(), UpdatedAt: now.Unix(),
+		Replaces: d.Replaces, SearchSeason: int64(d.SearchSeason), Episodes: string(episodes), CreatedAt: now.Unix(), UpdatedAt: now.Unix(),
 	})
 	if err != nil {
 		return Download{}, fmt.Errorf("record download: %w", err)
@@ -291,6 +295,9 @@ func (s *Store) CandidateLinks(ctx context.Context, episodeID int64) ([]Candidat
 		if err := json.Unmarshal([]byte(r.Reasons), &out[i].Reasons); err != nil {
 			return nil, fmt.Errorf("candidate %d reasons: %w", r.ID, err)
 		}
+		if err := json.Unmarshal([]byte(r.Episodes), &out[i].Episodes); err != nil {
+			return nil, fmt.Errorf("candidate %d episodes: %w", r.ID, err)
+		}
 	}
 	return out, nil
 }
@@ -331,6 +338,9 @@ func (s *Store) DownloadSearch(ctx context.Context, d Download) (Search, error) 
 		if err := json.Unmarshal([]byte(r.Reasons), &c.Reasons); err != nil {
 			return Search{}, fmt.Errorf("season candidate %d reasons: %w", r.ID, err)
 		}
+		if err := json.Unmarshal([]byte(r.Episodes), &c.Episodes); err != nil {
+			return Search{}, fmt.Errorf("season candidate %d episodes: %w", r.ID, err)
+		}
 		sr.Candidates = append(sr.Candidates, c)
 	}
 	return sr, nil
@@ -350,6 +360,9 @@ func (s *Store) CandidateLink(ctx context.Context, id int64) (Candidate, int64, 
 		Tier: r.Tier, Decisive: int(r.Decisive)}
 	if err := json.Unmarshal([]byte(r.Reasons), &c.Reasons); err != nil {
 		return Candidate{}, 0, fmt.Errorf("candidate %d reasons: %w", r.ID, err)
+	}
+	if err := json.Unmarshal([]byte(r.Episodes), &c.Episodes); err != nil {
+		return Candidate{}, 0, fmt.Errorf("candidate %d episodes: %w", r.ID, err)
 	}
 	return c, r.EpisodeID, nil
 }
@@ -386,6 +399,9 @@ func downloadFromRow(r query.Download) (Download, error) {
 	}
 	if err := json.Unmarshal([]byte(r.Reasons), &d.Reasons); err != nil {
 		return d, fmt.Errorf("download %d reasons: %w", r.ID, err)
+	}
+	if err := json.Unmarshal([]byte(r.Episodes), &d.Episodes); err != nil {
+		return d, fmt.Errorf("download %d episodes: %w", r.ID, err)
 	}
 	d.Import = Import{State: api.ImportState(r.ImportState), Detail: r.ImportDetail, Recovery: r.ImportRecovery, Files: []ImportFile{}, Notes: []string{}}
 	if r.ImportUpdatedAt > 0 {

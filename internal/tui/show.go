@@ -743,7 +743,12 @@ func episodeParts(e episodeRow, d *api.SeriesDetail, now time.Time) []part {
 			return []part{{"airs in " + strconv.Itoa(days) + " days", sMuted}}
 		}
 	}
-	return stripParts("", st.State, st.Download, st.Summary, st.NextRetry, st.Attempts, now)
+	attempts := st.Attempts
+	if st.Download != nil && st.Download.EpisodeID != st.EpisodeID {
+		// Another episode's pack: the episode's own attempts do not number it.
+		attempts = 0
+	}
+	return stripParts("", st.State, st.Download, st.Summary, st.NextRetry, attempts, now)
 }
 
 // importedParts describes a file in the library: what the file check found

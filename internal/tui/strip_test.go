@@ -25,7 +25,7 @@ func TestStripWithoutColour(t *testing.T) {
 		}
 		return b.String()
 	}
-	downloading := &api.Download{State: api.Downloading, JobID: "SABnzbd_nzo_1", Progress: 42, Created: now}
+	downloading := &api.Download{EpisodeID: 4201, State: api.Downloading, JobID: "SABnzbd_nzo_1", Progress: 42, Created: now}
 	rejected := &api.Download{State: api.Completed, JobID: "SABnzbd_nzo_2", Created: now,
 		Import: api.Import{State: api.ImportRejected, Detail: "the file's audio is English"}}
 	unconfirmed := &api.Download{State: api.Completed, JobID: "SABnzbd_nzo_3", Created: now,

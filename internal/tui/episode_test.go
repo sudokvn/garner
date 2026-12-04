@@ -82,6 +82,72 @@ func TestEpisodeFileCheck(t *testing.T) {
 	}
 }
 
+// TestEpisodeFollowsPack opens an episode that another episode's season
+// pack holds: its page follows the pack, which only the pack's own episode
+// cancels, and loads the episode again once the pack brought its file, not
+// at every step of progress.
+func TestEpisodeFollowsPack(t *testing.T) {
+	now := time.Now()
+	data := api.SeriesData{
+		Series: api.Series{ID: 42, Name: "Harbor Precinct", DefaultOrder: "official", Type: api.TypeTV},
+		Episodes: []api.Episode{
+			{ID: 101, Aired: "2026-01-01", Numbers: map[string]api.Position{"official": {Season: 1, Number: 1}}},
+			{ID: 102, Aired: "2026-01-08", Numbers: map[string]api.Position{"official": {Season: 1, Number: 2}}},
+		},
+	}
+	pack := api.Download{ID: 2, EpisodeID: 101, Title: "Harbor.Precinct.S01.German.DL.1080p.BluRay-PACK", Verdict: api.Accept,
+		Tier: "German 1080p", State: api.Downloading, JobID: "job-2", Progress: 39, Reasons: []string{}, Stages: []api.Stage{}, Created: now, Updated: now}
+	// The show as the server reports it: both episodes follow the pack, or
+	// the second has the file the pack brought.
+	showing := func(p api.Download, second api.EpisodeState) api.SeriesDetail {
+		rows := []api.EpisodeStatus{{EpisodeID: 101, State: p.EpisodeState(), Download: &p}, {EpisodeID: 102, State: second}}
+		if second != api.EpisodeImported {
+			rows[1].Download = &p
+		}
+		return api.SeriesDetail{SeriesData: data, States: rows}
+	}
+	show := newShow(&session{}, nil, 42, "Harbor Precinct", "")
+	show.setDetail(showing(pack, api.EpisodeDownloading))
+	var row episodeRow
+	for _, se := range show.seasons() {
+		for _, e := range se.episodes {
+			if e.episode.ID == 102 {
+				row = e
+			}
+		}
+	}
+	sw, _ := show.open(row)().(switchMsg)
+	e, ok := sw.screen.(*episodeScreen)
+	if !ok || e.id != 102 {
+		t.Fatalf("enter on S01E02 opened %T, want its Episode screen", sw.screen)
+	}
+	e.detail = &api.EpisodeDetail{Downloads: []api.Download{}}
+	view := ansi.Strip(e.view(120, 40))
+	if !strings.Contains(view, "BluRay-PACK") || !strings.Contains(view, "39%") ||
+		!strings.Contains(view, "Downloads with S01E01, whose release holds this episode too; cancel it there.") {
+		t.Errorf("S01E02 does not follow the pack, or does not say where to cancel it:\n%s", view)
+	}
+	if _, ok := e.action("x", "cancel"); ok {
+		t.Error("x cancels the pack from an episode it was not started for")
+	}
+
+	pack.Progress = 60
+	e.update(seriesMsg{from: show, detail: showing(pack, api.EpisodeDownloading)})
+	if view := ansi.Strip(e.view(120, 40)); e.loading || !strings.Contains(view, "60%") {
+		t.Errorf("progress loaded the episode again (%v), or did not show:\n%s", e.loading, view)
+	}
+	pack.State, pack.Detail = api.Processing, "Repairing"
+	e.update(seriesMsg{from: show, detail: showing(pack, api.EpisodeProcessing)})
+	if view := ansi.Strip(e.view(120, 40)); e.loading || strings.Contains(view, "cancel it there") {
+		t.Errorf("processing loaded the episode again (%v), or still offers to cancel the pack:\n%s", e.loading, view)
+	}
+	pack.State, pack.Import = api.Completed, api.Import{State: api.ImportScanning}
+	e.update(seriesMsg{from: show, detail: showing(pack, api.EpisodeImported)})
+	if !e.loading {
+		t.Error("the pack brought the file, but the episode did not load again for it")
+	}
+}
+
 // TestEpisodeSearchKeys splits what r once did by state: enter shows the
 // last search's releases without searching, s searches anew wherever the
 // Show screen's s would, and r only retries an import. esc on the

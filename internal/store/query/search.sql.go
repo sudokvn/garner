@@ -61,7 +61,7 @@ func (q *Queries) GetSearch(ctx context.Context, episodeID int64) (Search, error
 }
 
 const getSeasonCandidateLink = `-- name: GetSeasonCandidateLink :one
-SELECT c.id, c.episode_id, c.title, c.indexer, c.link, c.posting, c.size, c.verdict, c.tier, c.reasons, c.decisive, s.season
+SELECT c.id, c.episode_id, c.title, c.indexer, c.link, c.posting, c.size, c.verdict, c.tier, c.reasons, c.decisive, c.episodes, s.season
 FROM season_candidates c JOIN season_searches s ON s.id = c.search_id WHERE c.id = ?
 `
 
@@ -77,6 +77,7 @@ type GetSeasonCandidateLinkRow struct {
 	Tier      string
 	Reasons   string
 	Decisive  int64
+	Episodes  string
 	Season    int64
 }
 
@@ -95,6 +96,7 @@ func (q *Queries) GetSeasonCandidateLink(ctx context.Context, id int64) (GetSeas
 		&i.Tier,
 		&i.Reasons,
 		&i.Decisive,
+		&i.Episodes,
 		&i.Season,
 	)
 	return i, err
@@ -411,7 +413,7 @@ func (q *Queries) ListSearchIndexers(ctx context.Context, searchID int64) ([]Lis
 }
 
 const listSeasonCandidateLinks = `-- name: ListSeasonCandidateLinks :many
-SELECT id, title, indexer, link, posting, size, verdict, tier, reasons, decisive
+SELECT id, title, indexer, link, posting, size, verdict, tier, reasons, decisive, episodes
 FROM season_candidates WHERE search_id = ? AND episode_id = ? ORDER BY rank
 `
 
@@ -431,6 +433,7 @@ type ListSeasonCandidateLinksRow struct {
 	Tier     string
 	Reasons  string
 	Decisive int64
+	Episodes string
 }
 
 // Only packs assigned to this episode can replace its failed download,
@@ -455,6 +458,7 @@ func (q *Queries) ListSeasonCandidateLinks(ctx context.Context, arg ListSeasonCa
 			&i.Tier,
 			&i.Reasons,
 			&i.Decisive,
+			&i.Episodes,
 		); err != nil {
 			return nil, err
 		}

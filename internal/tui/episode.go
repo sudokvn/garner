@@ -152,8 +152,15 @@ func (s *episodeScreen) update(msg tea.Msg) (screen, tea.Cmd) {
 		_, showCmd := s.show.update(msg)
 		return s, tea.Batch(cmd, showCmd)
 	case seriesMsg:
-		// Answers the show screen asked for.
+		// Answers the show screen asked for. They carry a pack's progress;
+		// once the episode no longer follows the pack, such as when the
+		// pack brought its file or ended without it, the episode loads
+		// again for its file and its own downloads.
+		before, packed := s.pack()
 		_, cmd := s.show.update(msg)
+		if after, still := s.pack(); packed && (!still || after.ID != before.ID) {
+			cmd = tea.Batch(cmd, s.reload())
+		}
 		return s, cmd
 	case tea.KeyPressMsg:
 		if s.busy != "" {
@@ -187,7 +194,7 @@ func (s *episodeScreen) apply(d api.Download) tea.Cmd {
 }
 
 func (s *episodeScreen) redrawWhenSlow() tea.Cmd {
-	if d, ok := s.latest(); ok {
+	if d, ok := s.shown(); ok {
 		return redrawWhenSlow(&d)
 	}
 	return nil
@@ -205,7 +212,7 @@ func (s *episodeScreen) key(key string) tea.Cmd {
 			s.asking, s.choice = true, 0 // the safe choice: keep going
 		}
 	case "c":
-		if d, ok := s.latest(); ok && d.CanAcknowledge() {
+		if d, _ := s.latest(); s.acknowledgeable() {
 			s.busy = "Clearing the failure…"
 			return acknowledgeFailure(s.sess.client, d.ID)
 		}
@@ -250,10 +257,21 @@ func (s *episodeScreen) answer(key string) tea.Cmd {
 	return nil
 }
 
+// acknowledgeable reports whether c clears the latest download's failure;
+// not while the page follows another episode's pack.
+func (s *episodeScreen) acknowledgeable() bool {
+	d, ok := s.latest()
+	_, packed := s.pack()
+	return ok && !packed && d.CanAcknowledge()
+}
+
 // retryable reports whether r retries the latest download's import: it
 // failed, or Jellyfin did not confirm the file.
 func (s *episodeScreen) retryable() (api.Download, bool) {
 	d, ok := s.latest()
+	if _, packed := s.pack(); packed {
+		return d, false
+	}
 	return d, ok && (d.Import.State == api.ImportFailed || d.Import.State == api.ImportUnverified)
 }
 
@@ -300,10 +318,46 @@ func (s *episodeScreen) latest() (api.Download, bool) {
 	return s.detail.Downloads[0], true
 }
 
-// cancellable is the download x cancels: one SABnzbd queues or downloads.
+// pack is the running download of another episode that this missing one
+// follows, as the show reports it: a pack that holds it too. Only the
+// episode it runs for can cancel it.
+func (s *episodeScreen) pack() (api.Download, bool) {
+	row, ok := s.row()
+	if !ok || row.status.Download == nil || row.status.Download.EpisodeID == s.id {
+		return api.Download{}, false
+	}
+	return *row.status.Download, true
+}
+
+// shown is the download the page follows: another episode's pack that
+// holds this one, otherwise the episode's latest.
+func (s *episodeScreen) shown() (api.Download, bool) {
+	if d, ok := s.pack(); ok {
+		return d, true
+	}
+	return s.latest()
+}
+
+// cancellable is the download x cancels: one SABnzbd queues or downloads,
+// and not another episode's pack.
 func (s *episodeScreen) cancellable() (api.Download, bool) {
 	d, ok := s.latest()
+	if _, packed := s.pack(); packed {
+		return d, false
+	}
 	return d, ok && (d.State == api.Queued || d.State == api.Downloading)
+}
+
+// labelOf names one of the show's episodes, such as "S01E01".
+func (s *episodeScreen) labelOf(id int64) string {
+	for _, se := range s.show.seasons() {
+		for _, e := range se.episodes {
+			if e.episode.ID == id {
+				return episodeLabel(e)
+			}
+		}
+	}
+	return "another episode"
 }
 
 // row is the episode as the show screen has it.
@@ -339,8 +393,19 @@ func (s *episodeScreen) view(width, height int) string {
 	default:
 		// As wide as the design at most, so times stay near their steps.
 		w := min(width, designWidth)
-		if d, ok := s.latest(); ok {
-			b.WriteString("   " + s.releaseFacts(d, w-6) + "\n\n")
+		if d, ok := s.shown(); ok {
+			b.WriteString("   " + s.releaseFacts(d, w-6) + "\n")
+			if d.EpisodeID != s.id {
+				note := "Downloads with " + s.labelOf(d.EpisodeID) + ", whose release holds this episode too"
+				if d.State == api.Queued || d.State == api.Downloading {
+					// As long as x there can cancel it.
+					note += "; cancel it there"
+				}
+				for _, l := range wrapAfter(note+".", " ", w-6) {
+					b.WriteString("   " + sMuted.Render(strings.TrimRight(l, " ")) + "\n")
+				}
+			}
+			b.WriteString("\n")
 			steps := pipeline(d, now)
 			markCaveat(steps, d, s.best())
 			for _, st := range steps {
@@ -394,8 +459,8 @@ func (s *episodeScreen) releaseFacts(d api.Download, w int) string {
 	}
 	tail := "      " + strings.Join(meta, sMuted.Render(" · "))
 	// The attempt counts every download of the episode, as Earlier
-	// attempts and the Show screen do.
-	if attempt := len(s.detail.Downloads); attempt > 1 {
+	// attempts and the Show screen do; another episode's pack has none.
+	if attempt := len(s.detail.Downloads); attempt > 1 && d.EpisodeID == s.id {
 		tail += "      " + fact("Attempt", fmt.Sprint(attempt))
 	}
 	// Narrow: the name keeps the line, the rest moves under it.
@@ -410,7 +475,7 @@ func (s *episodeScreen) releaseFacts(d api.Download, w int) string {
 // frames are the panes under the pipeline, most important first.
 func (s *episodeScreen) frames(row episodeRow, w int, now time.Time) []string {
 	var out []string
-	d, ok := s.latest()
+	d, ok := s.shown()
 	if ok {
 		if details := downloadDetails(d, w); details != "" {
 			out = append(out, details)
@@ -475,19 +540,26 @@ func (s *episodeScreen) notes(d api.Download) []string {
 
 // earlier lists every download before the latest, newest first, in two
 // lines each within w cells: the attempt, its release, size and start,
-// then what came of it.
+// then what came of it. While the page follows another episode's pack,
+// every download of the episode came earlier.
 func (s *episodeScreen) earlier(w int, now time.Time) []string {
-	if s.detail == nil || len(s.detail.Downloads) < 2 {
+	if s.detail == nil {
 		return nil
 	}
-	all := s.detail.Downloads
-	labelWidth := len("Attempt ") + len(fmt.Sprint(len(all)-1))
+	all, skip := s.detail.Downloads, 1
+	if _, packed := s.pack(); packed {
+		skip = 0
+	}
+	if len(all) <= skip {
+		return nil
+	}
+	labelWidth := len("Attempt ") + len(fmt.Sprint(len(all)-skip))
 	var lines []string
-	for i, e := range all[1:] {
+	for i, e := range all[skip:] {
 		if i > 0 {
 			lines = append(lines, "")
 		}
-		label := sSubtle.Render(pad(fmt.Sprintf("Attempt %d", len(all)-1-i), labelWidth)) + "   "
+		label := sSubtle.Render(pad(fmt.Sprintf("Attempt %d", len(all)-skip-i), labelWidth)) + "   "
 		// The size tells uploads of the same name apart.
 		meta := when(e.Created, now)
 		if sz := size(e.Size); sz != "" {
@@ -588,8 +660,7 @@ func (s *episodeScreen) action(key, label string) (string, bool) {
 		_, ok := s.retryable()
 		return label, ok
 	case "c":
-		d, ok := s.latest()
-		return label, ok && d.CanAcknowledge()
+		return label, s.acknowledgeable()
 	}
 	return label, true
 }
