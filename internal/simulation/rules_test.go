@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"testing"
 
 	"github.com/sudokvn/garner/internal/api"
 	"github.com/sudokvn/garner/internal/selection"
@@ -160,13 +161,12 @@ func (s *sim) filesStay(before, after snapshot) (string, string) {
 		}
 		for _, e := range episodes {
 			p, ok := after.records[e]
-			// Deleting a show with its files kept drops its records, so a
-			// replacement in the same step shows only on disk: a video of
-			// the episode that arrived in the step. Its tier went with the
-			// record, so quality is not compared here.
-			if ep := s.w.episode(e); !ok && ep != nil && s.deleted[ep.show.id] {
+			// A catalogue drop or a show deletion with its files kept
+			// erases the record and tier. A replacement in that step
+			// must still show up on disk as a new video of the episode.
+			if ep := s.w.episode(e); !ok && (s.removed[e] || ep != nil && s.deleted[ep.show.id]) {
 				if !s.arrived(before, after, e) {
-					return "S2", fmt.Sprintf("video %s of episode %d left the library from %s while its show was deleted with its files kept, and no new video of the episode replaced it", id, e, path)
+					return "S2", fmt.Sprintf("video %s of episode %d left the library from %s after its record was removed, and no new video of the episode replaced it", id, e, path)
 				}
 				continue
 			}
@@ -194,6 +194,46 @@ func (s *sim) arrived(before, after snapshot, e int64) bool {
 		}
 	}
 	return false
+}
+
+func TestFilesStayWhenCatalogueDropsEpisode(t *testing.T) {
+	const dropped = 1
+	for _, tc := range []struct {
+		name     string
+		episode  int64 // 0 means no video
+		existing bool
+		wantRule string
+	}{
+		{name: "replacement arrived", episode: dropped},
+		{name: "nothing arrived", wantRule: "S2"},
+		{name: "wrong episode arrived", episode: 2, wantRule: "S2"},
+		{name: "old copy stayed", episode: dropped, existing: true, wantRule: "S2"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := &world{root: t.TempDir()}
+			s := &sim{w: w, removed: map[int64]bool{dropped: true}}
+			old := filepath.Join(w.root, "library", "old.mkv")
+			before := snapshot{library: map[string]string{"old": old}, records: map[int64]string{dropped: old}}
+			after := snapshot{library: map[string]string{}}
+			if tc.episode != 0 {
+				path := filepath.Join(w.root, "library", "other.mkv")
+				if err := w.newVideo(path, &posting{}, []*episode{{id: tc.episode}}, false); err != nil {
+					t.Fatal(err)
+				}
+				v, ok := readVideo(path)
+				if !ok {
+					t.Fatal("could not read the simulated video")
+				}
+				after.library[v.ID] = path
+				if tc.existing {
+					before.library[v.ID] = path
+				}
+			}
+			if rule, msg := s.filesStay(before, after); rule != tc.wantRule {
+				t.Errorf("filesStay returned %q (%s), want %q", rule, msg, tc.wantRule)
+			}
+		})
+	}
 }
 
 // inFlight reports whether path is where an import that has not ended
