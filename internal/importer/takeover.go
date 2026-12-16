@@ -79,7 +79,7 @@ func (s *Service) TakeOver(ctx context.Context, seriesID int64) (api.TakeOver, e
 				skip(f.Source, why)
 				continue
 			}
-			p, err := s.probe.Probe(ctx, f.Source)
+			p, err := s.probe.Probe(ctx, f.Source, 0)
 			switch {
 			case errors.Is(err, inspect.ErrUnreadable):
 				skip(f.Source, err.Error())
@@ -346,7 +346,7 @@ func (s *Service) Rename(ctx context.Context, seriesID int64) (api.Renamed, erro
 			x, y := c.episodes[a].Numbers["official"], c.episodes[b].Numbers["official"]
 			return cmp.Or(cmp.Compare(x.Season, y.Season), cmp.Compare(x.Number, y.Number))
 		})
-		p, err := s.probe.Probe(ctx, f.Source)
+		p, err := s.probe.Probe(ctx, f.Source, 0)
 		if err != nil {
 			note("%s stayed: FFprobe could not read it: %v", f.Source, unwrapPath(err))
 			continue

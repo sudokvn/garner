@@ -44,7 +44,7 @@ var ErrBusy = errors.New("garner is changing files in the library; try again in 
 
 // Prober reads what a file holds.
 type Prober interface {
-	Probe(ctx context.Context, file string) (inspect.Probe, error)
+	Probe(ctx context.Context, file string, runtime time.Duration) (inspect.Probe, error)
 }
 
 type Options struct {

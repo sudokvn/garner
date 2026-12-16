@@ -736,7 +736,7 @@ func (t transport) RoundTrip(r *http.Request) (*http.Response, error) {
 // prober reads a video's truth instead of running FFprobe.
 type prober struct{}
 
-func (prober) Probe(_ context.Context, path string) (inspect.Probe, error) {
+func (prober) Probe(_ context.Context, path string, _ time.Duration) (inspect.Probe, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return inspect.Probe{}, err

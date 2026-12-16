@@ -76,6 +76,80 @@ func TestParse(t *testing.T) {
 	}
 }
 
+// A late subtitle can set both the container duration and FFprobe's
+// reported video stream duration, even when the picture ends much earlier.
+func TestLateSubtitle(t *testing.T) {
+	ffmpeg, err := exec.LookPath("ffmpeg")
+	if err != nil {
+		t.Skip("ffmpeg not installed")
+	}
+	pr, err := NewProber("ffprobe")
+	if err != nil {
+		t.Skip(err)
+	}
+	dir := t.TempDir()
+	sub := filepath.Join(dir, "late.srt")
+	if err := os.WriteFile(sub, []byte("1\n04:00:00,000 --> 04:00:01,000\nLate\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, seconds, duration string
+		wantProblem             bool
+	}{
+		{"episode", "1440", "24m0s", false},
+		{"sample", "60", "1m0s", true},
+		{"double episode", "2880", "48m0s", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			file := filepath.Join(dir, tc.name+".mkv")
+			gen := exec.Command(ffmpeg, "-v", "error", "-itsoffset", "10", "-f", "lavfi", "-i", "color=s=1280x720:r=1/10:d="+tc.seconds,
+				"-f", "lavfi", "-i", "anullsrc=r=8000:cl=mono:d=1440", "-i", sub,
+				"-map", "1:a", "-map", "0:v", "-map", "2:s", "-c:v", "mpeg4", "-c:a", "flac", "-metadata:s:a:0", "language=ger", "-c:s", "srt", file)
+			if out, err := gen.CombinedOutput(); err != nil {
+				t.Fatalf("ffmpeg: %v %s", err, out)
+			}
+			e := Expect{Runtime: 24 * time.Minute, Languages: []release.Language{"de"}}
+			p, err := pr.Probe(t.Context(), file, e.Runtime)
+			if err != nil {
+				t.Fatal(err)
+			}
+			r := Check(p, e)
+			if r.Duration != tc.duration || !strings.Contains(strings.Join(r.Notes, " "), "4h0m1s") {
+				t.Errorf("check = %+v, want %s of video in a 4h0m1s container", r, tc.duration)
+			}
+			if tc.wantProblem != slices.Contains(r.Kinds, api.ProblemLength) || !tc.wantProblem && len(r.Problems) != 0 {
+				t.Errorf("problems = %v, want length problem: %t", r.Problems, tc.wantProblem)
+			}
+		})
+	}
+}
+
+// Edited MP4s may still carry packets from before the cut.
+func TestDiscardedPreroll(t *testing.T) {
+	packets := "-5.000000,0.040000,KD_\n0.000000,0.040000,___\n1439.960000,0.040000,___\n"
+	d, err := packetSpan(strings.NewReader(packets), Video{duration: 24 * time.Minute})
+	if err != nil || d != 24*time.Minute {
+		t.Errorf("video with preroll gave %s, %v", d, err)
+	}
+}
+
+// An interrupted scan of a long file must not pass as a single episode.
+func TestIncompleteVideoScan(t *testing.T) {
+	partial := "0.000000,0.040000,K__\n1439.960000,0.040000,___\n"
+	for _, tc := range []struct {
+		diagnostic string
+		declared   time.Duration
+	}{
+		{"read error\n", 24 * time.Minute},
+		{"", 48 * time.Minute},
+	} {
+		d, err := packetSpan(strings.NewReader(partial+tc.diagnostic), Video{duration: tc.declared})
+		if !errors.Is(err, ErrUnreadable) || d != 0 {
+			t.Errorf("partial scan with diagnostic %q gave %s, %v", tc.diagnostic, d, err)
+		}
+	}
+}
+
 // TestProbe runs the real FFprobe on a generated file whose name holds a
 // colon, as show titles do. It is skipped without FFmpeg.
 func TestProbe(t *testing.T) {
@@ -93,7 +167,7 @@ func TestProbe(t *testing.T) {
 	if out, err := gen.CombinedOutput(); err != nil {
 		t.Fatalf("ffmpeg: %v %s", err, out)
 	}
-	p, err := pr.Probe(context.Background(), file)
+	p, err := pr.Probe(context.Background(), file, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,7 +176,7 @@ func TestProbe(t *testing.T) {
 	}
 	broken := filepath.Join(t.TempDir(), "broken.mkv")
 	os.WriteFile(broken, []byte("not a video"), 0o600)
-	if _, err := pr.Probe(context.Background(), broken); !errors.Is(err, ErrUnreadable) {
+	if _, err := pr.Probe(context.Background(), broken, 0); !errors.Is(err, ErrUnreadable) {
 		t.Errorf("broken file: %v", err)
 	}
 }

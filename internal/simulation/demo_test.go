@@ -344,7 +344,7 @@ func inflateJob(j *job) error {
 // from the start of the file.
 type demoProber struct{}
 
-func (demoProber) Probe(_ context.Context, path string) (inspect.Probe, error) {
+func (demoProber) Probe(_ context.Context, path string, _ time.Duration) (inspect.Probe, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return inspect.Probe{}, err

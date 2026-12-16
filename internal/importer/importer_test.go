@@ -25,7 +25,9 @@ import (
 
 type fakeProber struct{ probe inspect.Probe }
 
-func (f fakeProber) Probe(context.Context, string) (inspect.Probe, error) { return f.probe, nil }
+func (f fakeProber) Probe(context.Context, string, time.Duration) (inspect.Probe, error) {
+	return f.probe, nil
+}
 
 var german = inspect.Probe{Duration: 22 * time.Minute, Video: []inspect.Video{{Width: 1920, Height: 1080}},
 	Audio: []inspect.Track{{Language: "ger"}, {Language: "eng"}}}

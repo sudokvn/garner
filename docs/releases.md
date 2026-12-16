@@ -82,6 +82,8 @@ garner imports the video files of a download. It leaves out samples and files le
 - no audio track is in the language of the preference the release meets, or for a last resort, in one of the profile's languages. When no audio track carries a language tag garner knows, the video passes. For a release you chose by hand, a missing language is only noted.
 - a video runs longer than one and a half times the episodes' runtime plus five minutes, or shorter than half of it. garner checks the length only when TheTVDB lists a runtime and FFprobe reports the video's duration.
 
+A late subtitle can make a file look longer than the video. If a file with subtitles looks too long and its only video track reports a shorter duration, garner checks the track's timestamps. When they confirm the shorter duration, garner applies the same limits to the video and notes both lengths in the file check.
+
 When garner cannot read SABnzbd's folder or FFprobe does not run, the import stops instead, until you fix the problem and retry it.
 
 ## After a failed download

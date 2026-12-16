@@ -94,7 +94,8 @@ func (s *Service) check(ctx context.Context, d *store.Download) {
 		} else {
 			fh.Close()
 		}
-		p, err := s.probe.Probe(ctx, f.Source)
+		expect := c.expect(d, f.Episodes)
+		p, err := s.probe.Probe(ctx, f.Source, expect.Runtime)
 		if errors.Is(err, inspect.ErrUnreadable) {
 			res := inspect.Unreadable(err)
 			f.Check = &res
@@ -105,7 +106,7 @@ func (s *Service) check(ctx context.Context, d *store.Download) {
 			s.fail(ctx, d, files, err.Error(), "Check that ffprobe runs (the ffprobe setting in garner.toml), then retry the import.")
 			return
 		}
-		res := inspect.Check(p, c.expect(d, f.Episodes))
+		res := inspect.Check(p, expect)
 		f.Check = &res
 		for _, pr := range res.Problems {
 			if len(files) > 1 {
