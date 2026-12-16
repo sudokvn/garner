@@ -1,5 +1,5 @@
 [tools]
-go = "1.27.4"
+go = "1.27.5"
 sqlc = "1.31.1"
 air = "1.67.4"
 "go:golang.org/x/vuln/cmd/govulncheck" = "1.9.0"
