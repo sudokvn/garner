@@ -52,6 +52,11 @@ type showScreen struct {
 	choice int
 	// files reports the files garner took over when the show was added.
 	files filesPrompt
+	// deleting is the question before deleting an episode's file; busy
+	// says what runs after its answer, such as "Deleting the file of
+	// S01E02…".
+	deleting fileQuestion
+	busy     string
 }
 
 type rowKey struct {
@@ -116,6 +121,12 @@ func (s *showScreen) update(msg tea.Msg) (screen, tea.Cmd) {
 		default:
 			s.err = nil
 			s.setDetail(msg.detail)
+			// The delete question is about the file as it was asked; a file
+			// that changed since takes the question with it.
+			if t := s.deleting.target; s.deleting.open && !s.deleting.still(s.file(t.episodeID)) {
+				s.deleting.open = false
+				s.flash.stay(fileChanged(t))
+			}
 		}
 		if s.dirty {
 			s.dirty = false
@@ -156,8 +167,39 @@ func (s *showScreen) update(msg tea.Msg) (screen, tea.Cmd) {
 	case renamedMsg:
 		reportRenamed(msg, &s.flash)
 		return s, s.reload()
+	case fileCheckedMsg:
+		s.busy = ""
+		t := msg.target
+		now, ok := s.file(t.episodeID)
+		switch {
+		case errors.Is(msg.err, client.ErrUnauthorized):
+			return s, func() tea.Msg { return disconnectedMsg{errRevoked} }
+		case msg.err != nil:
+			s.flash.stay(gFailed + " " + sRed.Render(clean(msg.err.Error())))
+		case !ok || now.revision != t.revision || msg.file == nil || msg.file.Revision != t.revision:
+			s.flash.stay(fileChanged(t))
+			return s, s.reload()
+		case msg.file.Identity == "":
+			s.flash.stay(gFailed + " " + sRed.Render("garner could not check the file. Check the library mount and permissions."))
+		default:
+			t.identity = msg.file.Identity
+			s.deleting.ask(t)
+		}
+		return s, nil
+	case fileDeletedMsg:
+		s.busy = ""
+		if errors.Is(msg.err, client.ErrUnauthorized) {
+			return s, func() tea.Msg { return disconnectedMsg{errRevoked} }
+		}
+		reportFileDeleted(msg, &s.flash)
+		// Also after a refusal: the file is not what the show said it was.
+		return s, tea.Batch(s.reload(), refreshLibrary)
 	case tea.KeyPressMsg:
 		switch {
+		case s.busy != "":
+			return s, nil
+		case s.deleting.open:
+			return s, s.deleteKey(msg.String())
 		case s.files.open:
 			if s.files.key(msg.String()) {
 				s.flash.stay(sMuted.Render("Renaming and moving " + plural(s.files.result.Renamable, "file") + "…"))
@@ -343,6 +385,11 @@ func (s *showScreen) key(key string) tea.Cmd {
 		return func() tea.Msg { return switchMsg{next} }
 	case "S":
 		s.askSearch()
+	case "d":
+		if t, ok := s.fileTarget(); ok {
+			s.busy = "Checking the file of " + t.label + "…"
+			return checkEpisodeFile(s.sess.client, t)
+		}
 	case "i":
 		if s.detail != nil {
 			next := newShowDetails(s.sess, s, s)
@@ -384,6 +431,54 @@ func (s *showScreen) cursorEpisode() (episodeRow, bool) {
 		}
 	}
 	return episodeRow{}, false
+}
+
+// episode is one of the show's episodes as the screen has it.
+func (s *showScreen) episode(id int64) (episodeRow, bool) {
+	for _, se := range s.seasons() {
+		for _, e := range se.episodes {
+			if e.episode.ID == id {
+				return e, true
+			}
+		}
+	}
+	return episodeRow{}, false
+}
+
+// file is an episode's file when d may delete it: a file in the library
+// that nothing runs for.
+func (s *showScreen) file(episodeID int64) (fileTarget, bool) {
+	e, ok := s.episode(episodeID)
+	if !ok {
+		return fileTarget{}, false
+	}
+	return rowFile(s.name, e)
+}
+
+// fileTarget is the file d deletes: that of the episode under the cursor.
+// A season row has none.
+func (s *showScreen) fileTarget() (fileTarget, bool) {
+	e, ok := s.cursorEpisode()
+	if !ok {
+		return fileTarget{}, false
+	}
+	return rowFile(s.name, e)
+}
+
+// deleteKey handles the delete question. Its answer deletes the file the
+// question was asked about, and only while the show still has that file.
+func (s *showScreen) deleteKey(key string) tea.Cmd {
+	remove, ignore := s.deleting.key(key)
+	if !remove {
+		return nil
+	}
+	t := s.deleting.target
+	if !s.deleting.still(s.file(t.episodeID)) {
+		s.flash.stay(fileChanged(t))
+		return nil
+	}
+	s.busy = "Deleting the file of " + t.label + "…"
+	return deleteEpisodeFile(s.sess.client, t, ignore)
 }
 
 func episodeLabel(e episodeRow) string {
@@ -466,6 +561,8 @@ func (s *showScreen) view(width, height int) string {
 	}
 	page := screenLayout(width, height, b.String(), s.bottom())
 	switch {
+	case s.deleting.open:
+		return overlay(page, s.deleting.lines(width), width, height)
 	case s.files.open:
 		return overlay(page, s.files.lines(clean(s.name)), width, height)
 	case s.asking:
@@ -498,12 +595,16 @@ func (s *showScreen) facts(now time.Time, width int) string {
 // action says which keys run on the row under the cursor, and what s
 // searches there. enter opens an episode that aired; on a season row it
 // folds the season, which h l do too, so it is no action of its own. A
-// show without episodes has no row for either.
+// show without episodes has no row for either. d deletes the file of an
+// episode in the library that nothing runs for, never a season's.
 func (s *showScreen) action(key, label string) (string, bool) {
 	if (key == "enter" || key == "s") && len(s.rows()) == 0 {
 		return label, false
 	}
 	switch key {
+	case "d":
+		_, ok := s.fileTarget()
+		return label, ok
 	case "enter":
 		switch s.enterLabel() {
 		case "", "fold", "unfold":
@@ -523,11 +624,15 @@ func (s *showScreen) help() (string, []string) {
 		"enter", "open the episode", "s", "search the episode, or the season for packs",
 		"h l", "fold, unfold the season", "S", "search every missing episode and download",
 		"tab", "next season", "i", "show details",
+		"d", "delete the episode's file",
 	}
 }
 
 func (s *showScreen) bottom() string {
-	if s.flash.text != "" {
+	switch {
+	case s.busy != "":
+		return sMuted.Render(s.busy)
+	case s.flash.text != "":
 		return s.flash.text
 	}
 	search, row := s.action("s", "")
@@ -536,7 +641,9 @@ func (s *showScreen) bottom() string {
 		keySlot("enter", enter, enter != "" && row, enterLabels...),
 		keyBar("h l", "fold", "tab", "season"),
 		keySlot("s", search, row, "new search", "search season"),
-		keyBar("S", "search missing", "i", "show details", "A", "activity", "?", "help", "esc", "back"),
+		keyBar("S", "search missing"),
+		keySlot("d", "delete file", can(s, "d")),
+		keyBar("i", "show details", "A", "activity", "?", "help", "esc", "back"),
 	)
 }
 
@@ -719,8 +826,17 @@ func (c showCols) episodeRow(e episodeRow, d *api.SeriesDetail, now time.Time, s
 	return cur.fill(line+renderParts(episodeParts(e, d, now), stateWidth, bg), c.width)
 }
 
-// episodeParts describes an episode's state in the table.
+// episodeParts describes an episode's state in the table, and says when
+// the monitor ignores the episode.
 func episodeParts(e episodeRow, d *api.SeriesDetail, now time.Time) []part {
+	parts := rowParts(e, d, now)
+	if st := e.status; st.Ignored {
+		return withIgnored(parts, st.State == api.EpisodeImported || stripped(st.State, st.Download))
+	}
+	return parts
+}
+
+func rowParts(e episodeRow, d *api.SeriesDetail, now time.Time) []part {
 	st := e.status
 	switch st.State {
 	case api.EpisodeImported:
@@ -818,4 +934,6 @@ func seasonGlyph(se season) (string, lipgloss.Style) {
 func (s *showScreen) flashed() *flash { return &s.flash }
 
 // captures: the search question takes every key, ? and A included.
-func (s *showScreen) captures() bool { return s.asking || s.files.open }
+func (s *showScreen) captures() bool {
+	return s.asking || s.files.open || s.deleting.open || s.busy != ""
+}

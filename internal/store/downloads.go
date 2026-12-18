@@ -23,7 +23,9 @@ var (
 )
 
 // StartDownload records a download before SABnzbd is asked, refusing a
-// second running download for the same episode.
+// second running download for the same episode. It refuses a release
+// garner chose on its own, one not Manual, with ErrIgnored when its
+// episode or another it holds is ignored.
 func (s *Store) StartDownload(ctx context.Context, d Download, now time.Time) (Download, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -37,6 +39,15 @@ func (s *Store) StartDownload(ctx context.Context, d Download, now time.Time) (D
 	}
 	if n > 0 {
 		return Download{}, ErrDownloadRunning
+	}
+	if !d.Manual {
+		for _, id := range append([]int64{d.EpisodeID}, d.Episodes...) {
+			if n, err := q.CountIgnoredEpisode(ctx, id); err != nil {
+				return Download{}, err
+			} else if n > 0 {
+				return Download{}, ErrIgnored
+			}
+		}
 	}
 	if d.Reasons == nil {
 		d.Reasons = []string{}

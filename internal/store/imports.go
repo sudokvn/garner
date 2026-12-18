@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -48,10 +49,17 @@ func (s *Store) DueImports(ctx context.Context) ([]Download, error) {
 // EpisodeFile is the file garner imported for an episode.
 type EpisodeFile struct {
 	EpisodeID int64
-	Path      string
-	Size      int64
+	// SeriesID is the episode's show; EpisodeFile fills it in.
+	SeriesID int64
+	Path     string
+	Size     int64
 	// Tier is the file's tier, such as "German 720p"; empty when unknown.
 	Tier string
+	// Revision identifies this record of the file, so a request to delete
+	// it can confirm it is the version the user saw. Recording a file anew
+	// changes it, even at the same path; moving the file keeps it. The
+	// store sets it; it is ignored when recording a file.
+	Revision string
 }
 
 // EpisodeFile returns the episode's imported file, or found=false.
@@ -63,34 +71,54 @@ func (s *Store) EpisodeFile(ctx context.Context, episodeID int64) (f EpisodeFile
 	if err != nil {
 		return f, false, err
 	}
-	return EpisodeFile{EpisodeID: r.EpisodeID, Path: r.Path, Size: r.Size, Tier: r.Tier}, true, nil
+	return EpisodeFile{EpisodeID: r.EpisodeID, SeriesID: r.SeriesID, Path: r.Path, Size: r.Size, Tier: r.Tier, Revision: r.Revision}, true, nil
 }
+
+// newRevision returns a fresh file revision.
+func newRevision() string { return rand.Text() }
 
 // SetEpisodeFile records the file of an episode, replacing the previous
 // one: one garner imported from the download, or, with downloadID 0, one
-// it took over from the library.
+// it took over from the library. The episode is no longer ignored.
 func (s *Store) SetEpisodeFile(ctx context.Context, f EpisodeFile, downloadID int64, now time.Time) error {
-	return s.q.UpsertEpisodeFile(ctx, query.UpsertEpisodeFileParams{
-		EpisodeID: f.EpisodeID, Path: f.Path, Size: f.Size, Tier: f.Tier,
-		DownloadID: sql.NullInt64{Int64: downloadID, Valid: downloadID > 0}, ImportedAt: now.Unix(),
-	})
+	_, err := s.RecordFiles(ctx, []EpisodeFile{f}, downloadID, now, nil)
+	return err
 }
 
 // TakeOverFile records a file garner found in the library for an episode,
 // unless the episode has a file meanwhile, such as from an import that
-// finished. It reports whether it recorded the file.
+// finished, or garner plans to remove the file, such as after the user
+// deleted it. It reports whether it recorded the file; once it did, the
+// episode is no longer ignored.
 func (s *Store) TakeOverFile(ctx context.Context, f EpisodeFile, now time.Time) (bool, error) {
-	n, err := s.q.InsertTakenFile(ctx, query.InsertTakenFileParams{
-		EpisodeID: f.EpisodeID, Path: f.Path, Size: f.Size, Tier: f.Tier, ImportedAt: now.Unix(),
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	q := s.q.WithTx(tx)
+	if planned, err := q.CountPlannedRemovals(ctx, f.Path); err != nil || planned > 0 {
+		return false, err
+	}
+	n, err := q.InsertTakenFile(ctx, query.InsertTakenFileParams{
+		EpisodeID: f.EpisodeID, Path: f.Path, Size: f.Size, Tier: f.Tier, ImportedAt: now.Unix(), Revision: newRevision(),
 	})
-	return n > 0, err
+	if err != nil || n == 0 {
+		return false, err
+	}
+	if err := q.UnignoreEpisode(ctx, f.EpisodeID); err != nil {
+		return false, err
+	}
+	return true, tx.Commit()
 }
 
 // RecordFiles records the files of an import's episodes, replacing their
 // previous records, and plans to remove the replaced files that no record
 // uses any more, in one step: a crash after it leaves the plan, so the
 // removal still happens. It returns the files planned for removal; the
-// caller removes each and then drops its plan.
+// caller removes each and then drops its plan. The episodes are no longer
+// ignored: a file garner records for an ignored episode comes from an
+// import the user asked for.
 func (s *Store) RecordFiles(ctx context.Context, files []EpisodeFile, downloadID int64, now time.Time, replaced []string) ([]string, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -101,8 +129,11 @@ func (s *Store) RecordFiles(ctx context.Context, files []EpisodeFile, downloadID
 	for _, f := range files {
 		if err := q.UpsertEpisodeFile(ctx, query.UpsertEpisodeFileParams{
 			EpisodeID: f.EpisodeID, Path: f.Path, Size: f.Size, Tier: f.Tier,
-			DownloadID: sql.NullInt64{Int64: downloadID, Valid: downloadID > 0}, ImportedAt: now.Unix(),
+			DownloadID: sql.NullInt64{Int64: downloadID, Valid: downloadID > 0}, ImportedAt: now.Unix(), Revision: newRevision(),
 		}); err != nil {
+			return nil, err
+		}
+		if err := q.UnignoreEpisode(ctx, f.EpisodeID); err != nil {
 			return nil, err
 		}
 	}

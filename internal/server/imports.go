@@ -67,9 +67,39 @@ func (s *Server) setupImports() error {
 }
 
 func (s *Server) importRoutes(mux router) {
+	mux.Handle("DELETE /api/v1/episodes/{id}/file", http.HandlerFunc(s.handleDeleteEpisodeFile))
 	mux.Handle("POST /api/v1/downloads/{id}/import", http.HandlerFunc(s.handleRetryImport))
 	mux.Handle("POST /api/v1/series/{id}/files/take-over", http.HandlerFunc(s.handleTakeOver))
 	mux.Handle("POST /api/v1/series/{id}/files/rename", http.HandlerFunc(s.handleRename))
+}
+
+func (s *Server) handleDeleteEpisodeFile(w http.ResponseWriter, r *http.Request) {
+	id, ok := episodeID(w, r)
+	if !ok {
+		return
+	}
+	var req api.DeleteEpisodeFile
+	if err := readJSON(r, &req); err != nil || req.Revision == "" || req.Identity == "" {
+		writeError(w, http.StatusBadRequest, "confirm the episode file to delete")
+		return
+	}
+	if s.imports == nil {
+		writeError(w, http.StatusServiceUnavailable, "deleting files needs library.tv or library.anime and ffprobe")
+		return
+	}
+	seriesID, result, err := s.imports.DeleteEpisodeFile(r.Context(), id, req)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		writeError(w, http.StatusNotFound, "the episode has no file in the library")
+	case errors.Is(err, importer.ErrBusy), errors.Is(err, store.ErrBusy),
+		errors.Is(err, store.ErrFileChanged), errors.Is(err, store.ErrSharedFile):
+		writeError(w, http.StatusConflict, err.Error())
+	case err != nil:
+		s.internalError(w, "delete episode file", err)
+	default:
+		s.events.publish(Event{Type: api.EventSeriesUpdated, Data: api.SeriesChanged{ID: seriesID}})
+		writeJSON(w, http.StatusOK, result)
+	}
 }
 
 // handleTakeOver looks for a show's files in the library and takes over
@@ -156,7 +186,7 @@ func (s *Server) handleRetryImport(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		writeError(w, http.StatusNotFound, "no such download")
-	case errors.Is(err, importer.ErrNotRetryable):
+	case errors.Is(err, importer.ErrNotRetryable), errors.Is(err, importer.ErrBusy):
 		writeError(w, http.StatusConflict, err.Error())
 	case err != nil:
 		s.internalError(w, "retry import", err)

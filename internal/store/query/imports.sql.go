@@ -21,6 +21,19 @@ func (q *Queries) CountEpisodeFilesAt(ctx context.Context, path string) (int64, 
 	return count, err
 }
 
+const countFileChangesAt = `-- name: CountFileChangesAt :one
+SELECT count(*) FROM file_changes WHERE path = ?1 OR new_path = ?1
+`
+
+// Planned changes that move or remove the file at path, or move another
+// file there.
+func (q *Queries) CountFileChangesAt(ctx context.Context, path string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countFileChangesAt, path)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const countOtherEpisodeFilesAt = `-- name: CountOtherEpisodeFilesAt :one
 SELECT count(*) FROM episode_files WHERE path = ?1 AND download_id IS NOT ?2
 `
@@ -49,6 +62,18 @@ func (q *Queries) CountPlannedRemovals(ctx context.Context, path string) (int64,
 	return count, err
 }
 
+const deleteEpisodeFile = `-- name: DeleteEpisodeFile :execrows
+DELETE FROM episode_files WHERE episode_id = ?
+`
+
+func (q *Queries) DeleteEpisodeFile(ctx context.Context, episodeID int64) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteEpisodeFile, episodeID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const deleteFileChange = `-- name: DeleteFileChange :exec
 DELETE FROM file_changes WHERE path = ?
 `
@@ -58,41 +83,70 @@ func (q *Queries) DeleteFileChange(ctx context.Context, path string) error {
 	return err
 }
 
-const getEpisodeFile = `-- name: GetEpisodeFile :one
-SELECT episode_id, path, size, download_id, imported_at, tier FROM episode_files WHERE episode_id = ?
+const endUnverifiedImport = `-- name: EndUnverifiedImport :exec
+UPDATE downloads SET import_state = 'imported', import_detail = ?, import_recovery = ''
+WHERE id = ? AND import_state = 'unverified'
 `
 
-func (q *Queries) GetEpisodeFile(ctx context.Context, episodeID int64) (EpisodeFile, error) {
+type EndUnverifiedImportParams struct {
+	ImportDetail string
+	ID           int64
+}
+
+// An unconfirmed import whose files the user deleted ends: nothing is
+// left for Jellyfin to confirm. Its time stays when it was imported.
+func (q *Queries) EndUnverifiedImport(ctx context.Context, arg EndUnverifiedImportParams) error {
+	_, err := q.db.ExecContext(ctx, endUnverifiedImport, arg.ImportDetail, arg.ID)
+	return err
+}
+
+const getEpisodeFile = `-- name: GetEpisodeFile :one
+SELECT f.episode_id, f.path, f.size, f.tier, f.revision, e.series_id
+FROM episode_files f JOIN episodes e ON e.id = f.episode_id
+WHERE f.episode_id = ?
+`
+
+type GetEpisodeFileRow struct {
+	EpisodeID int64
+	Path      string
+	Size      int64
+	Tier      string
+	Revision  string
+	SeriesID  int64
+}
+
+func (q *Queries) GetEpisodeFile(ctx context.Context, episodeID int64) (GetEpisodeFileRow, error) {
 	row := q.db.QueryRowContext(ctx, getEpisodeFile, episodeID)
-	var i EpisodeFile
+	var i GetEpisodeFileRow
 	err := row.Scan(
 		&i.EpisodeID,
 		&i.Path,
 		&i.Size,
-		&i.DownloadID,
-		&i.ImportedAt,
 		&i.Tier,
+		&i.Revision,
+		&i.SeriesID,
 	)
 	return i, err
 }
 
 const insertFileChange = `-- name: InsertFileChange :exec
-INSERT INTO file_changes (path, new_path) VALUES (?, ?)
-ON CONFLICT (path) DO UPDATE SET new_path = excluded.new_path
+INSERT INTO file_changes (path, new_path, identity) VALUES (?, ?, ?)
+ON CONFLICT (path) DO UPDATE SET new_path = excluded.new_path, identity = excluded.identity
 `
 
 type InsertFileChangeParams struct {
-	Path    string
-	NewPath string
+	Path     string
+	NewPath  string
+	Identity string
 }
 
 func (q *Queries) InsertFileChange(ctx context.Context, arg InsertFileChangeParams) error {
-	_, err := q.db.ExecContext(ctx, insertFileChange, arg.Path, arg.NewPath)
+	_, err := q.db.ExecContext(ctx, insertFileChange, arg.Path, arg.NewPath, arg.Identity)
 	return err
 }
 
 const insertTakenFile = `-- name: InsertTakenFile :execrows
-INSERT INTO episode_files (episode_id, path, size, tier, download_id, imported_at) VALUES (?, ?, ?, ?, NULL, ?)
+INSERT INTO episode_files (episode_id, path, size, tier, download_id, imported_at, revision) VALUES (?, ?, ?, ?, NULL, ?, ?)
 ON CONFLICT (episode_id) DO NOTHING
 `
 
@@ -102,6 +156,7 @@ type InsertTakenFileParams struct {
 	Size       int64
 	Tier       string
 	ImportedAt int64
+	Revision   string
 }
 
 // A file garner took over from the library, unless the episode has one.
@@ -112,6 +167,7 @@ func (q *Queries) InsertTakenFile(ctx context.Context, arg InsertTakenFileParams
 		arg.Size,
 		arg.Tier,
 		arg.ImportedAt,
+		arg.Revision,
 	)
 	if err != nil {
 		return 0, err
@@ -183,7 +239,7 @@ func (q *Queries) ListDueImports(ctx context.Context) ([]Download, error) {
 }
 
 const listFileChanges = `-- name: ListFileChanges :many
-SELECT path, new_path FROM file_changes ORDER BY path
+SELECT path, new_path, identity FROM file_changes ORDER BY path
 `
 
 func (q *Queries) ListFileChanges(ctx context.Context) ([]FileChange, error) {
@@ -195,7 +251,74 @@ func (q *Queries) ListFileChanges(ctx context.Context) ([]FileChange, error) {
 	var items []FileChange
 	for rows.Next() {
 		var i FileChange
-		if err := rows.Scan(&i.Path, &i.NewPath); err != nil {
+		if err := rows.Scan(&i.Path, &i.NewPath, &i.Identity); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSeriesRunningDownloads = `-- name: ListSeriesRunningDownloads :many
+SELECT d.id, d.episode_id, d.title, d.indexer, d.link, d.size, d.verdict, d.tier, d.manual, d.state, d.detail, d.job_id, d.progress, d.time_left, d.storage, d.failure, d.retryable, d.stages, d.created_at, d.updated_at, d.import_state, d.import_detail, d.import_recovery, d.import_files, d.import_updated_at, d.import_notes, d.reasons, d.decisive, d.replaces, d.acknowledged_at, d.search_season, d.posting, d.stopped, d.failure_summary, d.episodes FROM downloads d JOIN episodes e ON e.id = d.episode_id
+WHERE e.series_id = ?
+    AND (d.state IN ('submitting', 'queued', 'downloading', 'processing') OR d.import_state IN ('pending', 'moving', 'scanning'))
+`
+
+// Downloads of a show that are running, or whose import checks, moves or
+// waits for Jellyfin to confirm the files.
+func (q *Queries) ListSeriesRunningDownloads(ctx context.Context, seriesID int64) ([]Download, error) {
+	rows, err := q.db.QueryContext(ctx, listSeriesRunningDownloads, seriesID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Download
+	for rows.Next() {
+		var i Download
+		if err := rows.Scan(
+			&i.ID,
+			&i.EpisodeID,
+			&i.Title,
+			&i.Indexer,
+			&i.Link,
+			&i.Size,
+			&i.Verdict,
+			&i.Tier,
+			&i.Manual,
+			&i.State,
+			&i.Detail,
+			&i.JobID,
+			&i.Progress,
+			&i.TimeLeft,
+			&i.Storage,
+			&i.Failure,
+			&i.Retryable,
+			&i.Stages,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.ImportState,
+			&i.ImportDetail,
+			&i.ImportRecovery,
+			&i.ImportFiles,
+			&i.ImportUpdatedAt,
+			&i.ImportNotes,
+			&i.Reasons,
+			&i.Decisive,
+			&i.Replaces,
+			&i.AcknowledgedAt,
+			&i.SearchSeason,
+			&i.Posting,
+			&i.Stopped,
+			&i.FailureSummary,
+			&i.Episodes,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -252,6 +375,72 @@ func (q *Queries) ListSeriesTakenFiles(ctx context.Context, seriesID int64) ([]L
 	return items, nil
 }
 
+const listSeriesUnverifiedDownloads = `-- name: ListSeriesUnverifiedDownloads :many
+SELECT d.id, d.episode_id, d.title, d.indexer, d.link, d.size, d.verdict, d.tier, d.manual, d.state, d.detail, d.job_id, d.progress, d.time_left, d.storage, d.failure, d.retryable, d.stages, d.created_at, d.updated_at, d.import_state, d.import_detail, d.import_recovery, d.import_files, d.import_updated_at, d.import_notes, d.reasons, d.decisive, d.replaces, d.acknowledged_at, d.search_season, d.posting, d.stopped, d.failure_summary, d.episodes FROM downloads d JOIN episodes e ON e.id = d.episode_id
+WHERE e.series_id = ? AND d.import_state = 'unverified'
+`
+
+// A show's downloads whose files are in the library but Jellyfin did not
+// confirm them.
+func (q *Queries) ListSeriesUnverifiedDownloads(ctx context.Context, seriesID int64) ([]Download, error) {
+	rows, err := q.db.QueryContext(ctx, listSeriesUnverifiedDownloads, seriesID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Download
+	for rows.Next() {
+		var i Download
+		if err := rows.Scan(
+			&i.ID,
+			&i.EpisodeID,
+			&i.Title,
+			&i.Indexer,
+			&i.Link,
+			&i.Size,
+			&i.Verdict,
+			&i.Tier,
+			&i.Manual,
+			&i.State,
+			&i.Detail,
+			&i.JobID,
+			&i.Progress,
+			&i.TimeLeft,
+			&i.Storage,
+			&i.Failure,
+			&i.Retryable,
+			&i.Stages,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.ImportState,
+			&i.ImportDetail,
+			&i.ImportRecovery,
+			&i.ImportFiles,
+			&i.ImportUpdatedAt,
+			&i.ImportNotes,
+			&i.Reasons,
+			&i.Decisive,
+			&i.Replaces,
+			&i.AcknowledgedAt,
+			&i.SearchSeason,
+			&i.Posting,
+			&i.Stopped,
+			&i.FailureSummary,
+			&i.Episodes,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const markImportPending = `-- name: MarkImportPending :exec
 UPDATE downloads SET import_state = 'pending', import_updated_at = ? WHERE id = ? AND import_state = ''
 `
@@ -278,6 +467,22 @@ type MoveEpisodeFileParams struct {
 // A file garner moved within the library, for every episode it holds.
 func (q *Queries) MoveEpisodeFile(ctx context.Context, arg MoveEpisodeFileParams) error {
 	_, err := q.db.ExecContext(ctx, moveEpisodeFile, arg.NewPath, arg.OldPath)
+	return err
+}
+
+const setUnverifiedImportFiles = `-- name: SetUnverifiedImportFiles :exec
+UPDATE downloads SET import_files = ? WHERE id = ? AND import_state = 'unverified'
+`
+
+type SetUnverifiedImportFilesParams struct {
+	ImportFiles string
+	ID          int64
+}
+
+// An unconfirmed import keeps only the files that are still in the
+// library, so retrying it checks those alone.
+func (q *Queries) SetUnverifiedImportFiles(ctx context.Context, arg SetUnverifiedImportFilesParams) error {
+	_, err := q.db.ExecContext(ctx, setUnverifiedImportFiles, arg.ImportFiles, arg.ID)
 	return err
 }
 
@@ -311,10 +516,10 @@ func (q *Queries) UpdateImport(ctx context.Context, arg UpdateImportParams) erro
 }
 
 const upsertEpisodeFile = `-- name: UpsertEpisodeFile :exec
-INSERT INTO episode_files (episode_id, path, size, tier, download_id, imported_at) VALUES (?, ?, ?, ?, ?, ?)
+INSERT INTO episode_files (episode_id, path, size, tier, download_id, imported_at, revision) VALUES (?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (episode_id) DO UPDATE SET
     path = excluded.path, size = excluded.size, tier = excluded.tier, download_id = excluded.download_id,
-    imported_at = excluded.imported_at
+    imported_at = excluded.imported_at, revision = excluded.revision
 `
 
 type UpsertEpisodeFileParams struct {
@@ -324,8 +529,10 @@ type UpsertEpisodeFileParams struct {
 	Tier       string
 	DownloadID sql.NullInt64
 	ImportedAt int64
+	Revision   string
 }
 
+// Every new record gets a new revision, even for a file at the same path.
 func (q *Queries) UpsertEpisodeFile(ctx context.Context, arg UpsertEpisodeFileParams) error {
 	_, err := q.db.ExecContext(ctx, upsertEpisodeFile,
 		arg.EpisodeID,
@@ -334,6 +541,7 @@ func (q *Queries) UpsertEpisodeFile(ctx context.Context, arg UpsertEpisodeFilePa
 		arg.Tier,
 		arg.DownloadID,
 		arg.ImportedAt,
+		arg.Revision,
 	)
 	return err
 }

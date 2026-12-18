@@ -106,6 +106,7 @@ type EpisodeFile struct {
 	DownloadID sql.NullInt64
 	ImportedAt int64
 	Tier       string
+	Revision   string
 }
 
 type EpisodeNumber struct {
@@ -117,8 +118,14 @@ type EpisodeNumber struct {
 }
 
 type FileChange struct {
-	Path    string
-	NewPath string
+	Path     string
+	NewPath  string
+	Identity string
+}
+
+type IgnoredEpisode struct {
+	EpisodeID int64
+	IgnoredAt int64
 }
 
 type MonitorSearch struct {

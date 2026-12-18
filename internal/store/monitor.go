@@ -160,7 +160,8 @@ type Wanted struct {
 // Wanted lists the aired episodes of monitored shows that the monitor
 // searches, with when it searches each: the missing ones and, when the
 // schedule says so, those with a file below the best tier. Those whose
-// latest download was cancelled are left to the user.
+// latest download was cancelled are left to the user, and ignored ones
+// are left out.
 func (s *Store) Wanted(ctx context.Context, now time.Time, sc Schedule) ([]Wanted, error) {
 	return s.wanted(ctx, now, 0, &sc, func(sr Series, aired string, d *Download) bool {
 		return sr.Monitors(aired) && !leftToYou(d)
@@ -168,7 +169,8 @@ func (s *Store) Wanted(ctx context.Context, now time.Time, sc Schedule) ([]Wante
 }
 
 // Missing lists a show's aired episodes that are not in the library,
-// whatever its monitor mode, cancelled ones included. Their Next is unset.
+// whatever its monitor mode, cancelled ones included and ignored ones
+// left out. Their Next is unset.
 func (s *Store) Missing(ctx context.Context, now time.Time, seriesID int64) ([]Wanted, error) {
 	return s.wanted(ctx, now, seriesID, nil, func(Series, string, *Download) bool { return true })
 }
@@ -194,6 +196,9 @@ func (s *Store) wanted(ctx context.Context, now time.Time, only int64, sc *Sched
 			continue
 		}
 		file, hasFile := f.files[e.ID]
+		if f.ignoredMissing(e.ID) {
+			continue
+		}
 		d := f.downloads[e.ID]
 		search, searched := f.searches[e.ID]
 		state := episodeState(hasFile, d, search, searched, true)
@@ -222,6 +227,15 @@ type facts struct {
 	attempts  map[int64]int
 	searches  map[int64]searchOutcome // the latest search, whoever ran it
 	monitored map[int64]searchOutcome // the monitor's own latest search
+	ignored   map[int64]bool
+}
+
+// ignoredMissing reports whether an episode is ignored and has no file.
+// Recording a file ends the ignore in the same step; should an ignored
+// episode have a file all the same, it counts as the file it has.
+func (f facts) ignoredMissing(episodeID int64) bool {
+	_, hasFile := f.files[episodeID]
+	return f.ignored[episodeID] && !hasFile
 }
 
 // loadFacts loads the facts of every show, or of only that one.
@@ -280,6 +294,14 @@ func (s *Store) loadFacts(ctx context.Context, only int64) (facts, error) {
 	f.monitored = make(map[int64]searchOutcome, len(monitorRows))
 	for _, r := range monitorRows {
 		f.monitored[r.EpisodeID] = searchOutcome{searched: time.Unix(r.SearchedAt, 0), outcome: api.SearchOutcome(r.Outcome)}
+	}
+	ignoredRows, err := s.q.ListIgnoredEpisodes(ctx)
+	if err != nil {
+		return f, err
+	}
+	f.ignored = make(map[int64]bool, len(ignoredRows))
+	for _, id := range ignoredRows {
+		f.ignored[id] = true
 	}
 	return f, nil
 }

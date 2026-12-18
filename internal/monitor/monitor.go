@@ -194,9 +194,10 @@ func (m *Service) get(ctx context.Context, w store.Wanted) bool {
 	}
 	_, err = m.downloads.Accepted(ctx, w.EpisodeID)
 	switch {
-	case errors.Is(err, download.ErrNoCandidate), errors.Is(err, store.ErrDownloadRunning):
-		// Every accepted release failed before, or someone started a
-		// download meanwhile; the next search is due later.
+	case errors.Is(err, download.ErrNoCandidate), errors.Is(err, store.ErrDownloadRunning), errors.Is(err, store.ErrIgnored):
+		// Every accepted release failed before or holds an ignored
+		// episode, or someone started a download or ignored the episode
+		// meanwhile; the next search is due later.
 		m.log.Info("monitor: nothing to download", "episode", w.EpisodeID, "reason", err)
 		return false
 	case err != nil:

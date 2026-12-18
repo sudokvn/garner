@@ -11,6 +11,15 @@ garner manages one file per episode: the files it imports and the files it takes
 - Deleting a show with **Delete files** deletes the files garner manages for it, with their subtitle files. **Keep files** leaves them in place.
 - It removes the folders that its moves and deletions leave empty, but never a library folder or one of Jellyfin's library folders.
 
+## Delete one episode
+
+On the Show screen, select an episode and press `d`, or press `d` on the Episode screen. The question opens on **Cancel**. Use `h` or `l` to choose, then press `enter`.
+
+- **Delete** removes the video and its subtitle files. The episode is missing again, so the monitor may download it again.
+- **Delete and ignore** removes the same files but leaves the episode out of automatic downloads and searches for missing episodes. It stays on the show as **ignored**. To get it back, press `s` on the episode and choose a release. Once garner imports a file or takes one over, the show's monitoring rules apply again.
+
+Neither choice removes the show. If one video holds several episodes, garner refuses to delete it. If a download or import is running for the episode, wait for it to finish.
+
 ## Taking over files
 
 When you add a show, garner looks for the show's video files before the monitor starts on it. It looks in two places:

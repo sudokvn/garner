@@ -6,12 +6,14 @@ import (
 	"fmt"
 	"io/fs"
 	"maps"
+	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/sudokvn/garner/internal/api"
 	"github.com/sudokvn/garner/internal/importer/guard"
 	"github.com/sudokvn/garner/internal/store"
 )
@@ -24,6 +26,56 @@ var (
 	// library to import into, so no guard to check they are garner's.
 	ErrNoLibrary = errors.New("garner has no library to delete the show's files from")
 )
+
+// DeleteEpisodeFile removes only the file the user confirmed. Like an
+// upgrade it commits a removal plan with the change to the library record,
+// so finishChanges can complete the deletion after a restart.
+func (s *Service) DeleteEpisodeFile(ctx context.Context, id int64, req api.DeleteEpisodeFile) (int64, api.Deleted, error) {
+	out := api.Deleted{Problems: []string{}}
+	if err := s.LockFiles(); err != nil {
+		return 0, out, err
+	}
+	defer s.UnlockFiles()
+	f, found, err := s.store.EpisodeFile(ctx, id)
+	if err != nil {
+		return 0, out, err
+	}
+	if !found {
+		return 0, out, store.ErrNotFound
+	}
+	if req.Revision == "" || f.Revision != req.Revision || req.Identity == "" || guard.Identity(f.Path) != req.Identity {
+		return 0, out, store.ErrFileChanged
+	}
+	claim, err := s.guard.Recorded(ctx, f.Path)
+	if err != nil {
+		return 0, out, err
+	}
+	// Forget an already absent file, but not one on a missing share. A
+	// directory, link or different-sized file isn't the confirmed video.
+	info, err := os.Lstat(f.Path)
+	switch {
+	case err == nil:
+		if !info.Mode().IsRegular() || info.Size() != f.Size {
+			return 0, out, store.ErrFileChanged
+		}
+	case !errors.Is(err, fs.ErrNotExist) || !dirExists(filepath.Dir(f.Path)):
+		return 0, out, fmt.Errorf("cannot check the episode file: %w", err)
+	}
+	if err := s.store.RemoveEpisodeFile(ctx, id, req); err != nil {
+		return 0, out, err
+	}
+	// The database change has committed, even if the client disconnected.
+	ctx = context.WithoutCancel(ctx)
+	if err := s.removeVersion(ctx, claim.Confirm(req.Identity)); err != nil {
+		out.Problems = append(out.Problems, "garner will retry removing the file: "+err.Error())
+	} else {
+		if info != nil {
+			out.Files, out.Bytes = 1, f.Size
+		}
+		s.removed(ctx, []string{f.Path})
+	}
+	return f.SeriesID, out, nil
+}
 
 // Deletion is the file side of deleting a show. StartDeletion begins it;
 // the caller then cancels the show's running downloads and deletes its

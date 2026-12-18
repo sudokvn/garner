@@ -184,6 +184,12 @@ func (s *Service) Work(ctx context.Context) {
 
 // Retry repeats the step that failed, after the problem was fixed.
 func (s *Service) Retry(ctx context.Context, downloadID int64) (store.Download, error) {
+	// A deletion can remove a file from an unconfirmed import. Never
+	// restore an older plan over that change when retrying it.
+	if err := s.LockFiles(); err != nil {
+		return store.Download{}, err
+	}
+	defer s.UnlockFiles()
 	d, err := s.store.GetDownload(ctx, downloadID)
 	if err != nil {
 		return d, err

@@ -8,6 +8,7 @@ import (
 
 	"github.com/sudokvn/garner/internal/api"
 	"github.com/sudokvn/garner/internal/download"
+	"github.com/sudokvn/garner/internal/importer/guard"
 	"github.com/sudokvn/garner/internal/sabnzbd"
 	"github.com/sudokvn/garner/internal/store"
 )
@@ -65,7 +66,10 @@ func (s *Server) handleGetEpisode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if found {
-		out.File = &api.EpisodeFile{Path: f.Path, Size: f.Size}
+		out.File = &api.EpisodeFile{Path: f.Path, Size: f.Size, Revision: f.Revision, Identity: guard.Identity(f.Path)}
+	} else if out.Ignored, err = s.store.EpisodeIgnored(ctx, id); err != nil {
+		s.internalError(w, "load episode monitoring", err)
+		return
 	}
 	if out.Downloads, err = s.store.EpisodeDownloads(ctx, id); err != nil {
 		s.internalError(w, "list episode downloads", err)
@@ -180,7 +184,7 @@ func (s *Server) writeDownload(w http.ResponseWriter, d store.Download, err erro
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		writeError(w, http.StatusNotFound, notFound)
-	case errors.Is(err, store.ErrDownloadRunning), errors.Is(err, download.ErrNoCandidate):
+	case errors.Is(err, store.ErrDownloadRunning), errors.Is(err, store.ErrIgnored), errors.Is(err, download.ErrNoCandidate):
 		writeError(w, http.StatusConflict, err.Error())
 	case err != nil:
 		s.internalError(w, "start download", err)

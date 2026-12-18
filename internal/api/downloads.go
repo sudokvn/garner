@@ -321,6 +321,7 @@ func ResolutionClass(w, h int) int {
 // EpisodeDetail is what garner has of one episode: TVDB's description, its
 // file in the library, if any, and every download, newest first.
 type EpisodeDetail struct {
+	Ignored          bool         `json:"ignored,omitempty"`
 	Overview         string       `json:"overview,omitempty"`
 	OverviewLanguage string       `json:"overview_language,omitempty"`
 	File             *EpisodeFile `json:"file"`
@@ -329,6 +330,16 @@ type EpisodeDetail struct {
 
 // EpisodeFile is an episode's file, as garner reaches it.
 type EpisodeFile struct {
-	Path string `json:"path"`
-	Size int64  `json:"size"`
+	Path     string `json:"path"`
+	Size     int64  `json:"size"`
+	Revision string `json:"revision,omitempty"`
+	Identity string `json:"identity,omitempty"` // the file on disk when the episode was loaded
+}
+
+// DeleteEpisodeFile confirms the file the user saw, never a path supplied
+// by the client. Ignore prevents automatic downloads until a file returns.
+type DeleteEpisodeFile struct {
+	Revision string `json:"revision"`
+	Identity string `json:"identity"`
+	Ignore   bool   `json:"ignore"`
 }

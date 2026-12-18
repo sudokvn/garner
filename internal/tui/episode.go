@@ -49,6 +49,7 @@ type episodeScreen struct {
 	loading, dirty bool
 	asking         bool // the cancel question
 	choice         int
+	deleting       fileQuestion // the question before deleting the file
 	busy           string
 	flash          flash
 	scroll         scroller
@@ -95,6 +96,7 @@ func (s *episodeScreen) update(msg tea.Msg) (screen, tea.Cmd) {
 			s.err = msg.err
 		default:
 			s.err, s.detail = nil, &msg.detail
+			s.recheck()
 		}
 		var cmd tea.Cmd
 		if s.dirty {
@@ -137,11 +139,26 @@ func (s *episodeScreen) update(msg tea.Msg) (screen, tea.Cmd) {
 		}
 		s.flash.info(gDone + " " + sNormal.Render("Failure cleared"))
 		return s, tea.Batch(s.apply(msg.download), s.show.reload())
+	case fileDeletedMsg:
+		s.busy = ""
+		if errors.Is(msg.err, client.ErrUnauthorized) {
+			return s, func() tea.Msg { return disconnectedMsg{errRevoked} }
+		}
+		reportFileDeleted(msg, &s.flash)
+		// Also after a refusal: the file is not what the page said it was.
+		return s, tea.Batch(s.reload(), s.show.reload(), refreshLibrary)
 	case eventMsg:
 		var cmd tea.Cmd
 		switch msg.Type {
 		case client.EventConnected:
 			cmd = s.reload()
+		case api.EventSeriesUpdated:
+			// The show's file of the episode may have gone, or the episode
+			// be ignored now.
+			var changed api.SeriesChanged
+			if json.Unmarshal(msg.Data, &changed) != nil || changed.ID == s.show.id {
+				cmd = s.reload()
+			}
 		case api.EventDownloadUpdated:
 			var d api.Download
 			if json.Unmarshal(msg.Data, &d) == nil && d.EpisodeID == s.id {
@@ -161,6 +178,7 @@ func (s *episodeScreen) update(msg tea.Msg) (screen, tea.Cmd) {
 		if after, still := s.pack(); packed && (!still || after.ID != before.ID) {
 			cmd = tea.Batch(cmd, s.reload())
 		}
+		s.recheck()
 		return s, cmd
 	case tea.KeyPressMsg:
 		if s.busy != "" {
@@ -169,6 +187,9 @@ func (s *episodeScreen) update(msg tea.Msg) (screen, tea.Cmd) {
 		s.flash.clear()
 		if s.asking {
 			return s, s.answer(msg.String())
+		}
+		if s.deleting.open {
+			return s, s.deleteKey(msg.String())
 		}
 		return s, s.key(msg.String())
 	}
@@ -222,8 +243,60 @@ func (s *episodeScreen) key(key string) tea.Cmd {
 		return s.releases(true)
 	case "r":
 		return s.retryImport()
+	case "d":
+		if t, ok := s.fileTarget(); ok {
+			s.deleting.ask(t)
+		}
 	}
 	return nil
+}
+
+// fileTarget is the file d deletes: the episode's file in the library, as
+// the page shows it, while nothing runs for the episode, here or in
+// another episode's pack. The page and the show load on their own; while
+// they name different files, one of them is behind and d waits.
+func (s *episodeScreen) fileTarget() (fileTarget, bool) {
+	row, ok := s.row()
+	if !ok || s.detail == nil || s.detail.File == nil {
+		return fileTarget{}, false
+	}
+	t, ok := rowFile(s.show.name, row)
+	if !ok || t.revision != s.detail.File.Revision || s.detail.File.Identity == "" {
+		return fileTarget{}, false
+	}
+	if d, ok := s.shown(); ok {
+		switch d.EpisodeState() {
+		case api.EpisodeDownloading, api.EpisodeProcessing, api.EpisodeImporting:
+			return fileTarget{}, false
+		}
+	}
+	t.size, t.identity = s.detail.File.Size, s.detail.File.Identity
+	return t, true
+}
+
+// recheck closes the delete question when the file it was asked about is
+// no longer the one the page has.
+func (s *episodeScreen) recheck() {
+	if s.deleting.open && !s.deleting.still(s.fileTarget()) {
+		s.deleting.open = false
+		s.flash.stay(fileChanged(s.deleting.target))
+	}
+}
+
+// deleteKey handles the delete question. Its answer deletes the file the
+// question was asked about, and only while the page still has that file.
+func (s *episodeScreen) deleteKey(key string) tea.Cmd {
+	remove, ignore := s.deleting.key(key)
+	if !remove {
+		return nil
+	}
+	t := s.deleting.target
+	if !s.deleting.still(s.fileTarget()) {
+		s.flash.stay(fileChanged(t))
+		return nil
+	}
+	s.busy = "Deleting the file of " + t.label + "…"
+	return deleteEpisodeFile(s.sess.client, t, ignore)
 }
 
 // answer handles the cancel question.
@@ -361,16 +434,7 @@ func (s *episodeScreen) labelOf(id int64) string {
 }
 
 // row is the episode as the show screen has it.
-func (s *episodeScreen) row() (episodeRow, bool) {
-	for _, se := range s.show.seasons() {
-		for _, e := range se.episodes {
-			if e.episode.ID == s.id {
-				return e, true
-			}
-		}
-	}
-	return episodeRow{}, false
-}
+func (s *episodeScreen) row() (episodeRow, bool) { return s.show.episode(s.id) }
 
 func (s *episodeScreen) label() string {
 	if row, ok := s.row(); ok {
@@ -393,6 +457,15 @@ func (s *episodeScreen) view(width, height int) string {
 	default:
 		// As wide as the design at most, so times stay near their steps.
 		w := min(width, designWidth)
+		if s.detail.Ignored {
+			for i, l := range wrapAfter(ignoredNote, " ", w-6-len("Ignored  ")) {
+				label := pad("", len("Ignored  "))
+				if i == 0 {
+					label = sSubtle.Render("Ignored") + "  "
+				}
+				b.WriteString("   " + label + sNormal.Render(strings.TrimRight(l, " ")) + "\n")
+			}
+		}
 		if d, ok := s.shown(); ok {
 			b.WriteString("   " + s.releaseFacts(d, w-6) + "\n")
 			if d.EpisodeID != s.id {
@@ -424,8 +497,11 @@ func (s *episodeScreen) view(width, height int) string {
 		}
 	}
 	page := s.scroll.layout(width, height, b.String(), s.bottom())
-	if s.asking {
+	switch {
+	case s.asking:
 		return overlay(page, s.cancelQuestion(), width, height)
+	case s.deleting.open:
+		return overlay(page, s.deleting.lines(width), width, height)
 	}
 	return page
 }
@@ -637,6 +713,7 @@ func (s *episodeScreen) bottom() string {
 		keySlot("s", "new search", can(s, "s")),
 		keySlot("r", "retry import", can(s, "r")),
 		keySlot("c", "clear failure", can(s, "c")),
+		keySlot("d", "delete file", can(s, "d")),
 		keyBar("A", "activity", "?", "help", "esc", "back"),
 	)
 }
@@ -645,9 +722,13 @@ func (s *episodeScreen) flashed() *flash { return &s.flash }
 
 // action says which keys run on the episode now: s once the show has the
 // episode, as on its row there, enter when it has a last search, r when
-// its import can be retried.
+// its import can be retried, d when its file is in the library and nothing
+// runs for it.
 func (s *episodeScreen) action(key, label string) (string, bool) {
 	switch key {
+	case "d":
+		_, ok := s.fileTarget()
+		return label, ok
 	case "x":
 		_, ok := s.cancellable()
 		return label, ok
@@ -665,13 +746,13 @@ func (s *episodeScreen) action(key, label string) (string, bool) {
 	return label, true
 }
 
-func (s *episodeScreen) captures() bool { return s.asking || s.busy != "" }
+func (s *episodeScreen) captures() bool { return s.asking || s.deleting.open || s.busy != "" }
 
 func (s *episodeScreen) help() (string, []string) {
 	return "Episode", []string{
 		"enter", "the last search's releases, without searching", "s", "search the episode again",
 		"r", "retry the import", "x", "cancel the download",
-		"c", "clear the latest download failure",
+		"c", "clear the latest download failure", "d", "delete the episode's file",
 	}
 }
 

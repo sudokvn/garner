@@ -2,6 +2,7 @@ package download
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http/httptest"
@@ -10,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sudokvn/garner/internal/api"
 	"github.com/sudokvn/garner/internal/sabnzbd"
 	"github.com/sudokvn/garner/internal/store"
 )
@@ -247,5 +249,92 @@ func TestReplaceKeepsThePreference(t *testing.T) {
 	attempts, _ := st.EpisodeDownloads(ctx, 101)
 	if !strings.HasPrefix(attempts[0].Stopped, "No other release meets German 1080p") || attempts[1].Stopped != "" {
 		t.Errorf("stopped = %q, then %q; want why only on the last attempt", attempts[0].Stopped, attempts[1].Stopped)
+	}
+}
+
+// garner downloads nothing it chose itself for an episode the user
+// deleted and ignored: no pack that holds it, as a choice or a
+// replacement for another episode, not its best release, and no
+// replacement for its own rejected release, such as after the user
+// retried an earlier import.
+func TestIgnoredEpisodesStayOut(t *testing.T) {
+	ctx := context.Background()
+	st, svc, fake := setupSeasonReplacement(t)
+	now := time.Now()
+	ignore := func(episode int64) {
+		t.Helper()
+		if _, err := st.RecordFiles(ctx, []store.EpisodeFile{{EpisodeID: episode, Path: fmt.Sprintf("/lib/%d.mkv", episode), Size: 1}}, 0, now, nil); err != nil {
+			t.Fatal(err)
+		}
+		f, _, err := st.EpisodeFile(ctx, episode)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := st.RemoveEpisodeFile(ctx, episode, api.DeleteEpisodeFile{Revision: f.Revision, Ignore: true}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ignore(102)
+	pack := store.Candidate{Title: "Harbor.Precinct.S01.German.DL.1080p.WEB-PACK", Posting: "pack", Verdict: "accept", Tier: "German 1080p",
+		Link: "https://indexer.invalid/pack", Episodes: []int64{101, 102, 103}}
+	single := func(episode int64, group string) store.Candidate {
+		return store.Candidate{Title: fmt.Sprintf("Harbor.Precinct.S01E%02d.German.DL.1080p.WEB-%s", episode-100, group), Posting: group,
+			Verdict: "accept", Tier: "German 1080p", Link: "https://indexer.invalid/" + group, Episodes: []int64{episode}}
+	}
+	for _, s := range []store.Search{
+		{EpisodeID: 101, Searched: now.Add(-time.Hour), Candidates: []store.Candidate{pack, single(101, "ONE"), single(101, "TWO")}},
+		{EpisodeID: 102, Searched: now.Add(-time.Hour), Candidates: []store.Candidate{single(102, "TWOEP")}},
+		{EpisodeID: 103, Searched: now.Add(-time.Hour), Candidates: []store.Candidate{single(103, "THREE"), single(103, "FOUR")}},
+	} {
+		if err := st.SaveSearch(ctx, s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d, err := svc.Accepted(ctx, 101)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fake.finish(d.JobID, "Failed", "Aborted, cannot be completed", "")
+	svc.Poll(ctx)
+	want := []string{"Harbor.Precinct.S01E01.German.DL.1080p.WEB-ONE", "Harbor.Precinct.S01E01.German.DL.1080p.WEB-TWO"}
+	if got := fake.submitted(); !slices.Equal(got, want) {
+		t.Fatalf("submitted %q; want the single episodes %q, never the pack holding ignored episode 102", got, want)
+	}
+
+	// Asked for the best release of the ignored episode itself, garner
+	// still chooses none; the user chooses one.
+	if _, err := svc.Best(ctx, 102); !errors.Is(err, store.ErrIgnored) {
+		t.Errorf("best release of the ignored episode: %v, want store.ErrIgnored", err)
+	}
+
+	// Episode 103's release finished; its import failed and waits for the
+	// user, who deletes and ignores the episode's earlier file, then
+	// retries the import, which the file check rejects.
+	if _, err := st.RecordFiles(ctx, []store.EpisodeFile{{EpisodeID: 103, Path: "/lib/103.mkv", Size: 1}}, 0, now, nil); err != nil {
+		t.Fatal(err)
+	}
+	d, err = svc.Accepted(ctx, 103)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fake.finish(d.JobID, "Completed", "", "/downloads/three")
+	svc.Poll(ctx)
+	if err := st.UpdateImport(ctx, d.ID, store.Import{State: store.ImportFailed}, now); err != nil {
+		t.Fatal(err)
+	}
+	f, _, err := st.EpisodeFile(ctx, 103)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.RemoveEpisodeFile(ctx, 103, api.DeleteEpisodeFile{Revision: f.Revision, Ignore: true}); err != nil {
+		t.Fatal(err)
+	}
+	d, _ = st.GetDownload(ctx, d.ID)
+	svc.Reject(ctx, d, "file check: no German audio")
+	if got := fake.submitted(); len(got) != 3 {
+		t.Errorf("submitted %q after the ignored episode's release was rejected; want no replacement", got)
+	}
+	if d, _ := st.GetDownload(ctx, d.ID); !strings.Contains(d.Stopped, "ignore") {
+		t.Errorf("stopped = %q; want the ignore named", d.Stopped)
 	}
 }

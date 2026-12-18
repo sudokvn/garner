@@ -173,7 +173,7 @@ func libraryVideos(dir string) ([]store.ImportFile, error) {
 			return err
 		}
 		rel, _ := filepath.Rel(dir, p)
-		if !videoExtensions[strings.ToLower(filepath.Ext(p))] || sampleName.MatchString(rel) {
+		if !guard.IsVideo(p) || sampleName.MatchString(rel) {
 			return nil
 		}
 		info, err := e.Info()

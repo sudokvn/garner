@@ -256,6 +256,10 @@ type UpcomingEpisode struct {
 // EpisodeStatus is what garner has of one episode.
 type EpisodeStatus struct {
 	EpisodeID int64 `json:"episode_id"`
+	// FileRevision identifies the file a client may ask to delete.
+	FileRevision string `json:"file_revision,omitempty"`
+	// Ignored keeps a missing episode out of automatic downloads.
+	Ignored bool `json:"ignored,omitempty"`
 	// State is one of the episode states, or empty for a special nobody
 	// asked for.
 	State EpisodeState `json:"state"`
@@ -344,13 +348,12 @@ type SkippedFile struct {
 	Reason string `json:"reason"`
 }
 
-// Deleted is what deleting a show removed, or kept.
+// Deleted is what deleting a show or an episode file removed, or kept.
 type Deleted struct {
 	Files int   `json:"files"` // deleted
 	Kept  int   `json:"kept"`  // left in the library
 	Bytes int64 `json:"bytes"`
-	// Problems lists files that could not be removed; the show is gone
-	// regardless.
+	// Problems lists files that could not be removed.
 	Problems []string `json:"problems"`
 }
 
