@@ -83,7 +83,9 @@ func (s *Service) SeasonCandidate(ctx context.Context, candidateID int64) (store
 }
 
 // Best downloads the best release of the episode's latest search that has
-// not failed before.
+// not failed before and holds no other episode the user ignored. garner
+// chooses it, so for an ignored episode it returns store.ErrIgnored: the
+// user downloads one by choosing the release.
 func (s *Service) Best(ctx context.Context, episodeID int64) (store.Download, error) {
 	c, err := s.pick(ctx, episodeID, api.Accept, api.Fallback)
 	if err != nil {
@@ -103,13 +105,33 @@ func (s *Service) Accepted(ctx context.Context, episodeID int64) (store.Download
 }
 
 // pick returns the best candidate with one of the verdicts, in their order,
-// that has not failed or been cancelled.
+// that has not failed or been cancelled and holds no other ignored episode.
 func (s *Service) pick(ctx context.Context, episodeID int64, verdicts ...api.Verdict) (store.Candidate, error) {
 	candidates, err := s.store.CandidateLinks(ctx, episodeID)
 	if err != nil {
 		return store.Candidate{}, err
 	}
+	if candidates, err = s.leaveIgnored(ctx, episodeID, candidates); err != nil {
+		return store.Candidate{}, err
+	}
 	return s.pickFrom(ctx, episodeID, candidates, verdicts...)
+}
+
+// leaveIgnored drops the candidates that hold an ignored episode of the
+// show besides episodeID, such as a season pack, which garner does not
+// download on its own. A release the user chooses is theirs to take.
+func (s *Service) leaveIgnored(ctx context.Context, episodeID int64, candidates []store.Candidate) ([]store.Candidate, error) {
+	seriesID, err := s.store.SeriesOfEpisode(ctx, episodeID)
+	if err != nil {
+		return nil, err
+	}
+	ignored, err := s.store.IgnoredEpisodes(ctx, seriesID)
+	if err != nil || len(ignored) == 0 {
+		return candidates, err
+	}
+	return slices.DeleteFunc(slices.Clone(candidates), func(c store.Candidate) bool {
+		return slices.ContainsFunc(c.Episodes, func(id int64) bool { return id != episodeID && ignored[id] })
+	}), nil
 }
 
 func (s *Service) pickFrom(ctx context.Context, episodeID int64, candidates []store.Candidate, verdicts ...api.Verdict) (store.Candidate, error) {
@@ -350,9 +372,22 @@ func (s *Service) Cancel(ctx context.Context, d store.Download, reason string) (
 // It keeps what was asked for (GRR-64): a release the user chose is
 // replaced only by another upload of it, which stays the user's choice;
 // one garner chose only by a release with the same verdict and tier, so
-// German 1080p stays German 1080p. When none is left, the failed download
-// records why garner stopped.
+// German 1080p stays German 1080p. Unless the user chose the release, it
+// replaces none for an ignored episode and takes none that holds another
+// ignored episode. When none is left, the failed download records why
+// garner stopped.
 func (s *Service) replace(ctx context.Context, failed store.Download) {
+	if !failed.Manual {
+		ignored, err := s.store.EpisodeIgnored(ctx, failed.EpisodeID)
+		if err != nil {
+			s.log.Warn("not trying another release", "episode", failed.EpisodeID, "err", err)
+			return
+		}
+		if ignored {
+			s.stopReplacing(ctx, failed, ignoredStop)
+			return
+		}
+	}
 	sr, err := s.store.DownloadSearch(ctx, failed)
 	if err != nil {
 		s.log.Warn("no search to pick another release from", "episode", failed.EpisodeID, "err", err)
@@ -373,7 +408,14 @@ func (s *Service) replace(ctx context.Context, failed store.Download) {
 		like = func(c store.Candidate) bool { return strings.EqualFold(c.Title, failed.Title) }
 		verdicts = []api.Verdict{api.Accept, api.Fallback, api.Reject}
 	}
-	c, err := s.pickFrom(ctx, failed.EpisodeID, slices.DeleteFunc(slices.Clone(sr.Candidates), func(c store.Candidate) bool { return !like(c) }), verdicts...)
+	candidates := slices.DeleteFunc(slices.Clone(sr.Candidates), func(c store.Candidate) bool { return !like(c) })
+	if !failed.Manual {
+		if candidates, err = s.leaveIgnored(ctx, failed.EpisodeID, candidates); err != nil {
+			s.log.Warn("could not pick another release", "episode", failed.EpisodeID, "err", err)
+			return
+		}
+	}
+	c, err := s.pickFrom(ctx, failed.EpisodeID, candidates, verdicts...)
 	if errors.Is(err, ErrNoCandidate) {
 		s.stopReplacing(ctx, failed, noneLike(failed))
 		return
@@ -382,10 +424,17 @@ func (s *Service) replace(ctx context.Context, failed store.Download) {
 		s.log.Warn("could not pick another release", "episode", failed.EpisodeID, "err", err)
 		return
 	}
-	if _, err := s.submit(ctx, failed.EpisodeID, c, failed.Manual); err != nil {
+	if _, err := s.submit(ctx, failed.EpisodeID, c, failed.Manual); errors.Is(err, store.ErrIgnored) {
+		// The user ignored an episode it holds since the pick.
+		s.stopReplacing(ctx, failed, ignoredStop)
+	} else if err != nil {
 		s.log.Warn("could not start the next release", "episode", failed.EpisodeID, "err", err)
 	}
 }
+
+// ignoredStop says why garner tried no other release for an episode the
+// user ignored.
+const ignoredStop = "You chose to ignore this episode, so garner tries no other release on its own."
 
 // noneLike says that no release like the failed one is left to try, and
 // that garner does not pick a different kind on its own.

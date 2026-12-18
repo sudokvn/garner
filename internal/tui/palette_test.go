@@ -219,10 +219,10 @@ func TestPaletteOffersWhatRuns(t *testing.T) {
 	}})
 	for _, id := range []int64{101, 102, 103, 104} {
 		show.cursor = rowKey{season: 1, episode: id}
-		check(fmt.Sprintf("Show, episode %d", id), show, show.bottom(), "enter", "s")
+		check(fmt.Sprintf("Show, episode %d", id), show, show.bottom(), "enter", "s", "d")
 	}
 	show.cursor = rowKey{season: 1}
-	check("Show, season row", show, show.bottom(), "s")
+	check("Show, season row", show, show.bottom(), "s", "d")
 
 	episode := newEpisode(sess, show, 101)
 	episode.detail = &api.EpisodeDetail{}
@@ -243,7 +243,7 @@ func TestPaletteOffersWhatRuns(t *testing.T) {
 		"imported":         {{State: api.Completed, Import: api.Import{State: api.ImportDone}}},
 	} {
 		episode.detail = &api.EpisodeDetail{Downloads: downloads}
-		check("Episode, "+name, episode, episode.bottom(), "x", "enter", "s", "r", "c")
+		check("Episode, "+name, episode, episode.bottom(), "x", "enter", "s", "r", "c", "d")
 	}
 
 	library := newLibrary(sess)

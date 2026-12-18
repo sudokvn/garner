@@ -14,16 +14,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sudokvn/garner/internal/importer/guard"
 	"github.com/sudokvn/garner/internal/inspect"
 	"github.com/sudokvn/garner/internal/match"
 	"github.com/sudokvn/garner/internal/release"
 	"github.com/sudokvn/garner/internal/selection"
 	"github.com/sudokvn/garner/internal/store"
 )
-
-var videoExtensions = map[string]bool{
-	".mkv": true, ".mp4": true, ".m4v": true, ".avi": true, ".ts": true, ".m2ts": true, ".webm": true, ".wmv": true,
-}
 
 var sampleName = regexp.MustCompile(`(?i)(^|[^a-z])sample([^a-z]|$)`)
 
@@ -77,6 +74,18 @@ func (s *Service) check(ctx context.Context, d *store.Download) {
 			}
 		}
 		files = matched
+	}
+	// A download can hold more episodes than its search advertised. Never
+	// bring an ignored episode back as an extra in an automatic download.
+	if !d.Manual {
+		ignored, err := s.store.IgnoredEpisodes(ctx, c.data.Series.ID)
+		if err != nil {
+			s.fail(ctx, d, files, "could not check ignored episodes: "+err.Error(), "Retry the import.")
+			return
+		}
+		files = slices.DeleteFunc(files, func(f store.ImportFile) bool {
+			return slices.ContainsFunc(f.Episodes, func(id int64) bool { return ignored[id] })
+		})
 	}
 	if !slices.ContainsFunc(files, func(f store.ImportFile) bool { return slices.Contains(f.Episodes, d.EpisodeID) }) {
 		s.reject(ctx, d, files, "the download does not hold "+c.show.Label(d.EpisodeID))
@@ -257,7 +266,7 @@ func videoFiles(dir string) ([]store.ImportFile, error) {
 		if st.IsDir() {
 			rel, _ = filepath.Rel(dir, p)
 		}
-		if videoExtensions[strings.ToLower(filepath.Ext(p))] && !sampleName.MatchString(rel) {
+		if guard.IsVideo(p) && !sampleName.MatchString(rel) {
 			files = append(files, store.ImportFile{Source: p, Size: size})
 		}
 	}

@@ -78,6 +78,21 @@ func (s *Service) moveFiles(ctx context.Context, d *store.Download) ([]store.Imp
 		s.fail(ctx, d, files, "could not compare with the library's files: "+err.Error(), "Retry the import.")
 		return nil, nil, false
 	}
+	// Recheck under the file lock: a failed move can be retried long
+	// after the check, or a pack can contain unadvertised episodes.
+	if !d.Manual {
+		ignored, err := s.store.IgnoredEpisodes(ctx, c.data.Series.ID)
+		if err != nil {
+			s.fail(ctx, d, files, "could not check ignored episodes: "+err.Error(), "Retry the import.")
+			return nil, nil, false
+		}
+		for _, f := range files {
+			if slices.ContainsFunc(f.Episodes, func(id int64) bool { return ignored[id] }) {
+				s.fail(ctx, d, files, "the download holds an episode you now ignore", "Choose a release by hand to get it again.")
+				return nil, nil, false
+			}
+		}
+	}
 	var moved, left []store.ImportFile
 	var kept []int64
 	// SABnzbd's folder is looked up only when a file is still in it: after a
@@ -319,12 +334,16 @@ func (s *Service) recordFiles(ctx context.Context, d *store.Download, files []st
 func (s *Service) removeVersion(ctx context.Context, c guard.File) error {
 	switch err := s.guard.Remove(c); {
 	case err == nil:
-		s.guard.RemoveSubtitles(c)
-		s.log.Info("removed the previous version", "path", c.Path())
+		s.log.Info("removed a library file", "path", c.Path())
 	case !errors.Is(err, fs.ErrNotExist):
 		return err
 	case !dirExists(filepath.Dir(c.Path())):
 		return err // not gone: its folder is away
+	}
+	// The video may already be gone after a crash. Finish its subtitles
+	// before dropping the plan, even then.
+	if err := s.guard.RemoveSubtitles(c); err != nil {
+		return err
 	}
 	if err := s.store.DropFileChange(ctx, c.Path()); err != nil {
 		s.log.Warn("could not drop the plan to remove a file", "path", c.Path(), "err", err)
@@ -386,7 +405,15 @@ func (s *Service) finishChanges(ctx context.Context) {
 			s.log.Warn("could not claim a file planned for removal", "path", c.Path, "err", err)
 			continue
 		}
-		s.removeVersion(ctx, claim) // a failure was told the first time
+		if err := s.removeVersion(ctx, claim.Confirm(c.Identity)); err == nil {
+			s.removed(ctx, []string{c.Path})
+		} else if errors.Is(err, guard.ErrReplaced) {
+			// Someone put another file here. It and its subtitles stay.
+			s.log.Warn("leaving a replacement at a deleted file's path", "path", c.Path)
+			if err := s.store.DropFileChange(ctx, c.Path); err != nil {
+				s.log.Warn("could not drop the stale removal", "path", c.Path, "err", err)
+			}
+		}
 	}
 }
 

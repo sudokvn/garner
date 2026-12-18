@@ -7,7 +7,23 @@ JOIN series s ON s.id = e.series_id
 LEFT JOIN episode_numbers n ON n.episode_id = e.id AND n.order_type = s.default_order;
 
 -- name: ListEpisodeFiles :many
-SELECT episode_id, path, size, tier FROM episode_files;
+SELECT episode_id, path, size, tier, revision FROM episode_files;
+
+-- name: ListIgnoredEpisodes :many
+SELECT episode_id FROM ignored_episodes;
+
+-- name: ListSeriesIgnoredEpisodes :many
+SELECT i.episode_id FROM ignored_episodes i JOIN episodes e ON e.id = i.episode_id WHERE e.series_id = ?;
+
+-- name: CountIgnoredEpisode :one
+SELECT count(*) FROM ignored_episodes WHERE episode_id = ?;
+
+-- name: IgnoreEpisode :exec
+INSERT INTO ignored_episodes (episode_id, ignored_at) VALUES (?, ?)
+ON CONFLICT (episode_id) DO UPDATE SET ignored_at = excluded.ignored_at;
+
+-- name: UnignoreEpisode :exec
+DELETE FROM ignored_episodes WHERE episode_id = ?;
 
 -- name: CountDownloadsByEpisode :many
 SELECT episode_id, count(*) AS attempts FROM downloads GROUP BY episode_id;

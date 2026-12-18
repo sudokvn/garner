@@ -254,6 +254,12 @@ func (a *app) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		a.screen = a.library
 		return a, a.library.showDeleted(msg)
+	case libraryStaleMsg:
+		// A screen above the library changed what it counts.
+		if a.library == nil {
+			return a, nil
+		}
+		return a, a.library.reload()
 	case disconnectedMsg:
 		if a.sess != nil {
 			a.sess.stop()

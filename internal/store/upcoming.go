@@ -20,7 +20,7 @@ const (
 
 // Upcoming lists the regular episodes of every show that aired from two
 // days before now's date to that date and are not in the library, or air
-// in the fourteen days after it, by air date. sc is the monitor's schedule,
+// in the fourteen days after it, by air date, leaving ignored ones out. sc is the monitor's schedule,
 // nil when the monitor does not run; the episodes it gets carry when it
 // searches them next.
 func (s *Store) Upcoming(ctx context.Context, now time.Time, sc *Schedule) ([]api.UpcomingEpisode, error) {
@@ -51,7 +51,8 @@ func (s *Store) Upcoming(ctx context.Context, now time.Time, sc *Schedule) ([]ap
 	for _, e := range f.episodes {
 		n, listed := names[e.ID]
 		sr, ok := series[e.SeriesID]
-		if !listed || !ok || !e.Season.Valid || e.Season.Int64 < 1 {
+		if !listed || !ok || !e.Season.Valid || e.Season.Int64 < 1 || f.ignoredMissing(e.ID) {
+			// Ignored episodes are neither missing nor awaited.
 			continue
 		}
 		aired := e.Aired.String

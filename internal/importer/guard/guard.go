@@ -22,13 +22,16 @@ package guard
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
+	"syscall"
 
 	"github.com/sudokvn/garner/internal/config"
 )
@@ -81,6 +84,15 @@ func (r *Refusal) Error() string { return r.Reason }
 
 func refuse(format string, args ...any) error {
 	return &Refusal{Reason: fmt.Sprintf(format, args...)}
+}
+
+// IsVideo reports whether garner recognises the file as a video.
+func IsVideo(path string) bool {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".mkv", ".mp4", ".m4v", ".avi", ".ts", ".m2ts", ".webm", ".wmv":
+		return true
+	}
+	return false
 }
 
 var subtitleExtensions = map[string]bool{".srt": true, ".ass": true, ".ssa": true, ".vtt": true, ".sup": true, ".sub": true, ".idx": true}
@@ -171,7 +183,38 @@ func isJobName(name, title string) bool {
 }
 
 // File is a file garner may move or delete.
-type File struct{ path string }
+type File struct{ path, identity string }
+
+// Confirm binds a claim to the file the user saw, including on a later
+// retry. An empty identity leaves an ordinary importer claim unchanged.
+func (f File) Confirm(identity string) File {
+	f.identity = identity
+	return f
+}
+
+// ErrReplaced means a different file now occupies a confirmed path.
+var ErrReplaced = errors.New("the file on disk is no longer the one you confirmed")
+
+// Identity distinguishes a replacement outside garner, even at the same
+// path and size. A missing file is distinct from any file that appears
+// later. If the share is unavailable, no deletion can be confirmed.
+func Identity(path string) string {
+	st, err := os.Lstat(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		if dir, err := os.Stat(filepath.Dir(path)); err == nil && dir.IsDir() {
+			return "absent"
+		}
+	}
+	if err != nil || !st.Mode().IsRegular() {
+		return ""
+	}
+	stat, ok := st.Sys().(*syscall.Stat_t)
+	if !ok {
+		return ""
+	}
+	id := fmt.Sprintf("%x:%x:%x:%x", stat.Dev, stat.Ino, st.Size(), st.ModTime().UnixNano())
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(id)))
+}
 
 // Path is where the file was when it was claimed.
 func (f File) Path() string { return f.path }
@@ -299,25 +342,49 @@ func (g *Guard) Remove(f File) error {
 		return refuse("%s is a folder, not a file", f.path)
 	}
 	g.opts.Before("remove", f.path)
+	if f.identity != "" {
+		id := Identity(f.path)
+		if id == "" {
+			return refuse("cannot check %s", f.path)
+		}
+		if id != f.identity {
+			return ErrReplaced
+		}
+	}
 	return os.Remove(f.path)
 }
 
 // RemoveSubtitles deletes the external subtitle files of video that are
 // named after it in its folder, such as those of a version an upgrade
 // replaced.
-func (g *Guard) RemoveSubtitles(video File) {
+func (g *Guard) RemoveSubtitles(video File) error {
 	base := strings.TrimSuffix(filepath.Base(video.path), filepath.Ext(video.path)) + "."
 	entries, err := os.ReadDir(filepath.Dir(video.path))
 	if err != nil {
-		return
+		return err
 	}
+	// Leave a subtitle that could belong to a remaining video. For example,
+	// deleting Pilot.mkv must not remove Pilot.Part.2.de.srt.
+	var others []string
 	for _, e := range entries {
-		if !e.IsDir() && strings.HasPrefix(e.Name(), base) && IsSubtitle(e.Name()) {
-			p := filepath.Join(filepath.Dir(video.path), e.Name())
-			g.opts.Before("remove", p)
-			os.Remove(p)
+		if !e.IsDir() && strings.HasPrefix(e.Name(), base) && IsVideo(e.Name()) {
+			others = append(others, strings.TrimSuffix(e.Name(), filepath.Ext(e.Name()))+".")
 		}
 	}
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasPrefix(e.Name(), base) || !IsSubtitle(e.Name()) {
+			continue
+		}
+		if slices.ContainsFunc(others, func(prefix string) bool { return strings.HasPrefix(e.Name(), prefix) }) {
+			continue
+		}
+		p := filepath.Join(filepath.Dir(video.path), e.Name())
+		g.opts.Before("remove", p)
+		if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+	}
+	return nil
 }
 
 // RemoveJob deletes a download's job folder with everything in it. It

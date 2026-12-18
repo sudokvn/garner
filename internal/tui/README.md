@@ -28,7 +28,7 @@ Success and info messages, such as `✓ Added Harbor Precinct`, disappear after 
 
 - **Full screen:** a place you navigate to and act from, such as Library, Show, Releases, Episode, Activity, Profiles, the profile editor, Import and About.
 - **Framed pane:** a secondary block inside a screen, such as WHY under Releases. It has square corners in the border colour, an uppercase title in the subtle colour cut into the top edge (`┌─ WHY ───`), two cells of padding and the width of the table above it.
-- **Overlay:** a question or a quick lookup, such as delete show, cancel download, profile, Help or the command palette. It is a rounded box in the centre, with everything behind it in the faded colour and its keys inside the box. The cursor starts on the safe choice. Overlays have no `y` or `n` shortcuts, and `esc` closes them.
+- **Overlay:** a question or a quick lookup, such as delete show, delete file, cancel download, profile, Help or the command palette. It is a rounded box in the centre, with everything behind it in the faded colour and its keys inside the box. The cursor starts on the safe choice. Overlays have no `y` or `n` shortcuts, and `esc` closes them.
 - **Bottom line:** keys, a message or a prompt. A screen never has a second status row.
 
 ## Glyphs
@@ -105,7 +105,7 @@ Some keys mean the same everywhere:
 - `r` always retries or refreshes the thing in front of the user: the import on the Episode screen, the show's data from TheTVDB on Show details.
 - `o` sorts by the next column and `I` reverses the order, where a list offers sorting, as in the Library's show tabs. The Upcoming tab, which lists episodes by day, has neither, nor `/`. On Show details, Add show's details and About, `o` opens a link instead.
 - `i` opens the details of the show under the cursor, in the Library on every tab, and of the open show on the Show screen.
-- `d` deletes and is never a navigation key.
+- `d` deletes and is never a navigation key: the show in the Library and on Show details, the profile in Profiles, and one episode's file on the Show screen and the Episode screen. There it runs only on an episode whose file is in the library while no download runs for it, never on a season. Its question names the file it was asked about and deletes that one; when the file changes behind the question, the question closes and nothing is deleted.
 - `tab` steps to the next section of a view and `shift+tab` to the one before: the category in the Library, the season on the Show screen, the answer of a question or pick list. It does the same at every width. In the Library, `1` to `4` also jump to a category.
 - On the Show screen, `h l` fold and unfold a season. `j k` never leave a pane.
 - While text is typed or a question is open, the screen takes every key, including `?`, `A`, `:` and `n`.
@@ -113,7 +113,7 @@ Some keys mean the same everywhere:
 ## Text
 
 - Sentences from the server are shown as they are: summaries, reasons, details, recovery hints, failures and notes. Do not rephrase them in the interface. A summary may follow `missing · ` with its first letter lowercased, as in `missing · found 21 matching releases`.
-- The interface's own strings are few: key labels, frame titles, overlay questions and short states such as `missing`, `airs in 5 days` or `importing into the media library…`.
+- The interface's own strings are few: key labels, frame titles, overlay questions and short states such as `missing`, `ignored`, `airs in 5 days` or `importing into the media library…`.
 - Release names are cut in the middle, keeping the group after the last hyphen (`…-GRP`). Reasons are cut at the end. Paths wrap after a `/` and are never cut.
 - Where the server cannot tell something yet, show that honestly, never a made-up number.
 

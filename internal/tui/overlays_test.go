@@ -28,6 +28,11 @@ type recorder struct {
 
 func newRecorder(t *testing.T) (*recorder, *client.Client) {
 	t.Helper()
+	return recorderWithEpisode(t, "{}")
+}
+
+func recorderWithEpisode(t *testing.T, episode string) (*recorder, *client.Client) {
+	t.Helper()
 	var rec recorder
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
@@ -39,6 +44,10 @@ func newRecorder(t *testing.T) (*recorder, *client.Client) {
 		rec.bodies[r.Method+" "+r.URL.RequestURI()] = string(body)
 		rec.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
+		if r.Method == http.MethodGet && r.URL.Path == "/api/v1/episodes/101" {
+			fmt.Fprint(w, episode)
+			return
+		}
 		fmt.Fprint(w, "{}")
 	}))
 	t.Cleanup(srv.Close)

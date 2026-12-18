@@ -20,6 +20,16 @@ func (c *Client) Episode(ctx context.Context, episodeID int64) (api.EpisodeDetai
 	return e, c.do(ctx, http.MethodGet, "/api/v1/episodes/"+strconv.FormatInt(episodeID, 10), nil, &e)
 }
 
+// DeleteEpisodeFile deletes an episode's file and its subtitles from the
+// library. The request names both the record and the file on disk as
+// Episode reported them. With Ignore, the monitor leaves the episode
+// alone until it has a file again.
+func (c *Client) DeleteEpisodeFile(ctx context.Context, episodeID int64, req api.DeleteEpisodeFile) (api.Deleted, error) {
+	var d api.Deleted
+	return d, c.do(ctx, http.MethodDelete, "/api/v1/episodes/"+strconv.FormatInt(episodeID, 10)+"/file",
+		req, &d)
+}
+
 // CancelDownload stops a queued or downloading release.
 func (c *Client) CancelDownload(ctx context.Context, downloadID int64) (api.Download, error) {
 	var d api.Download

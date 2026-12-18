@@ -83,7 +83,10 @@ func (s *Store) summarise(ctx context.Context, now time.Time, only int64, sc *Sc
 			paths[i][file.Path] = true
 			sh.Bytes += file.Size
 		}
-		if regular && aired {
+		// An ignored episode is not wanted: it counts neither as aired nor
+		// as missing, and the monitor does not get it.
+		ignored := f.ignoredMissing(e.ID)
+		if regular && aired && !ignored {
 			sh.Aired++
 			if hasFile {
 				sh.Imported++
@@ -97,7 +100,7 @@ func (s *Store) summarise(ctx context.Context, now time.Time, only int64, sc *Sc
 		search, searched := f.searches[e.ID]
 		state := episodeState(hasFile, d, search, searched, aired)
 		var next *time.Time
-		if sc != nil && regular && wants(state, d) && sh.Monitors(e.Aired.String) {
+		if sc != nil && regular && !ignored && wants(state, d) && sh.Monitors(e.Aired.String) {
 			own, ran := f.monitored[e.ID]
 			t := sc.next(false, e.Aired.String, own, ran, d)
 			if t.IsZero() {
@@ -115,17 +118,22 @@ func (s *Store) summarise(ctx context.Context, now time.Time, only int64, sc *Sc
 			// Specials nobody asked for are not missing.
 			state = ""
 		}
+		if ignored && (state == EpisodeUpcoming || state == EpisodeNotSearched || state == EpisodeWaiting) {
+			// Nor are ignored episodes. One whose download the user started
+			// since, or whose import failed, keeps that state.
+			state = ""
+		}
 		if only > 0 {
-			st := EpisodeStatus{EpisodeID: e.ID, State: state, Attempts: f.attempts[e.ID], NextRetry: next}
+			st := EpisodeStatus{EpisodeID: e.ID, State: state, Attempts: f.attempts[e.ID], NextRetry: next, Ignored: ignored}
 			if hasFile {
-				st.Size, st.Tier = file.Size, file.Tier
+				st.Size, st.Tier, st.FileRevision = file.Size, file.Tier, file.Revision
 				o := origins[e.ID]
 				st.Check, st.ChosenByHand = o.check, o.manual
 			}
 			if cleared || explains(state, d) {
 				st.Download = d
 			}
-			if searched && !cleared {
+			if searched && !cleared && (!ignored || state != "") {
 				st.Summary = search.summary
 			}
 			// A missing episode that a running pack for another episode holds
