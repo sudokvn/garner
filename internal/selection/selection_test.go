@@ -65,6 +65,24 @@ var evaluateTests = []struct {
 	{TV, "Harbor Precinct", "en", "Harbor.Precinct.S01E01.German.DL.1080p.WEB-GRP", []string{"German"}, api.Accept, "German 1080p", "German audio, as the indexer reports"},
 	{TV, "Hafenwache", "de", "Hafenwache.S01E01.1080p.BluRay.x264-GRP", nil, api.Accept, "German 1080p", "German audio assumed"},
 
+	// OmU names original audio even when the indexer reports German.
+	{TV, "Harbor Precinct", "en", "Harbor.Precinct.S01E01.German.OmU.1080p.WEB-GRP", []string{"German"}, api.Reject, "", "OmU"},
+	{TV, "Harbor Precinct", "en", "Harbor.Precinct.S01E01.1080p.WEB.[German.OmU]-GRP", []string{"German"}, api.Reject, "", "OmU"},
+	{english, "Harbor Precinct", "en", "Harbor.Precinct.S01E01.OmdU.1080p.WEB-GRP", []string{"German"}, api.Accept, "English 1080p", "original"},
+	{Anime, "Lantern Harbor", "ja", "Lantern.Harbor.S01E01.OmeU.1080p.WEB-GRP", []string{"English"}, api.Reject, "", "Japanese"},
+	{TV, "Harbor Precinct", "", "Harbor.Precinct.S01E01.OmU.1080p.WEB-GRP", []string{"German"}, api.Reject, "", "original language is unknown"},
+	// Encodes, not full discs. A German DL or ML encode may name only the codec.
+	{TV, "Harbor Precinct", "en", "Harbor.Precinct.S01E01.German.DL.1080p.BluRay.AVC-GRP", nil, api.Accept, "German 1080p", ""},
+	{TV, "Harbor Precinct", "en", "Harbor.Precinct.S01.German.ML.1080p.BluRay.HEVC-GRP", nil, api.Accept, "German 1080p", ""},
+	{TV, "Harbor Precinct", "en", "Harbor.Precinct.S01.German.DL.1080p.BluRay.AVC.BD50-GRP", nil, api.Reject, "", "full Blu-ray disc"},
+	{english, "Harbor Precinct", "en", "Harbor.Precinct.S01E01.1080p.BluRay.HEVC.x265-GRP", nil, api.Accept, "English 1080p", ""},
+	{english, "Harbor Precinct", "en", "Harbor.Precinct.S01E01.1080p.BDRip.AVC-GRP", nil, api.Accept, "English 1080p", ""},
+	{english, "Harbor Precinct", "en", "Harbor.Precinct.S01.Extras.1080p.WEB-GRP", nil, api.Reject, "", "extra content"},
+	{english, "Harbor Precinct", "en", "Harbor.Precinct.S01E01.1080p.WEB-TheUpscaler", nil, api.Reject, "", "upscaled"},
+	{english, "Harbor Precinct", "en", "Harbor.Precinct.S01E01.AI.Remastered.1080p.WEB-GRP", nil, api.Accept, "English 1080p", ""},
+	{english, "Raw Bonus", "en", "Raw.Bonus.S01E01.The.Extras.1080p.WEB-GRP", nil, api.Accept, "English 1080p", ""},
+	{english, "The Upscale", "en", "The.Upscale.S01E01.1080p.WEB-GRP", nil, api.Accept, "English 1080p", ""},
+
 	// A name without languages is in the show's original language.
 	{english, "Harbor Precinct", "en", "Harbor.Precinct.S01E01.1080p.WEB-DL-GRP", nil, api.Accept, "English 1080p", "English audio assumed"},
 	{english, "Lantern Harbor", "ja", "Lantern.Harbor.S01E01.1080p.WEB-DL-GRP", nil, api.Reject, "", "no English audio named"},
@@ -89,6 +107,36 @@ func TestEvaluate(t *testing.T) {
 				t.Errorf("%s\n got: %s %q %q\nwant: %s %q with %q", tc.name, e.Verdict, e.Tier, e.Reasons, tc.verdict, tc.tier, tc.reason)
 			}
 		})
+	}
+}
+
+// A release can match the episode, language and resolution but hold a disc,
+// extra content, an upscale or a raw without subtitles.
+func TestUnwantedReleases(t *testing.T) {
+	for reason, tags := range map[string][]string{
+		"full Blu-ray disc": {"ISO", "BDMV", "BD25", "BD50", "BD66", "BD100", "COMPLETE.BLURAY", "COMPLETE.UHD.BLURAY", "Blu-ray.AVC", "BD.AVC", "BluRay.HEVC", "BluRay.VC-1", "BluRay.MPEG-2"},
+		"upscaled":          {"Upscaled", "Upscale", "UpRez", "UPS", "UPSUHD", "AI.Enhanced", "AI.Remastered", "Regraded", "AIUS", "TheUpscaler"},
+		"extra content":     {"Extras", "Bonus", "Extended.Clip"},
+	} {
+		for _, tag := range tags {
+			name := "Harbor.Precinct.S01.1080p." + tag + "-GRP"
+			e := evaluate(english, "Harbor Precinct", "en", name)
+			if e.Verdict != api.Reject || !strings.Contains(strings.Join(e.Reasons[:e.Decisive], " "), reason) {
+				t.Errorf("%s: %s %q, want rejection for %s", name, e.Verdict, e.Reasons, reason)
+			}
+		}
+	}
+	original := fromText(`audio = ["original"]
+resolution = ["1080p"]`, "ja")
+	for _, name := range []string{
+		"[Quay-Raws] Lantern Harbor - 01 [1080p]",
+		"[Raws-Quay] Lantern Harbor - 01 [1080p]",
+		"Lantern.Harbor.S01E01.1080p.WEB-QuayRaws",
+	} {
+		e := evaluate(original, "Lantern Harbor", "ja", name)
+		if e.Verdict != api.Reject || !strings.Contains(e.Reasons[0], "without subtitles") {
+			t.Errorf("%s: %s %q, want rejection for a raw", name, e.Verdict, e.Reasons)
+		}
 	}
 }
 

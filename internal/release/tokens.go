@@ -96,6 +96,7 @@ var (
 var hyphenated = map[string]bool{
 	"web-dl": true, "web-rip": true, "web-hd": true, "blu-ray": true, "dts-hd": true,
 	"e-ac3": true, "eac-3": true, "e-ac-3": true, "10-bit": true, "8-bit": true,
+	"vc-1": true, "mpeg-2": true,
 	"multi-audio": true, "dual-audio": true, "multi-sub": true, "multi-subs": true,
 }
 
@@ -114,7 +115,7 @@ var flags = map[string]Flag{
 }
 
 var video = set("x264", "x265", "h264", "h265", "h.264", "h.265", "x.264", "x.265", "hevc", "avc", "av1",
-	"xvid", "divx", "vp9", "10bit", "10-bit", "8bit", "8-bit", "hi10p", "yuv444p10", "60fps", "sdr")
+	"vc-1", "vc1", "mpeg-2", "mpeg2", "xvid", "divx", "vp9", "10bit", "10-bit", "8bit", "8-bit", "hi10p", "yuv444p10", "60fps", "sdr")
 
 var services = map[string]Service{
 	"nf": "netflix", "netflix": "netflix", "netflixhd": "netflix", "amzn": "amazon", "amazon": "amazon",
@@ -439,8 +440,16 @@ func classify(t *token) {
 		t.kind = kIgnore
 	case lower == "dl":
 		t.kind = kDL
+	case lower == "omu", lower == "omdu", lower == "omeu":
+		t.kind, t.marker = kSubWord, OmU
+		switch lower {
+		case "omdu":
+			t.lang = "de"
+		case "omeu":
+			t.lang = "en"
+		}
 	case subWords[lower]:
-		t.kind = kSubWord
+		t.kind, t.marker = kSubWord, Subs
 	case dubWords[lower]:
 		t.kind = kDubWord
 	case episodeWords[lower]:
@@ -472,7 +481,7 @@ func resolvePairs(toks []token) {
 			t.source, next.kind = WebDL, kIgnore
 		case t.kind == kSource && t.source == Web && nextLower == "rip":
 			t.source, next.kind = WebRip, kIgnore
-		case t.kind == kMarker && lower == "multi" && next.kind == kSubWord:
+		case t.kind == kMarker && lower == "multi" && next.kind == kSubWord && next.marker != OmU:
 			t.marker, next.kind = MultiSubs, kIgnore
 		// "(Mini Anime)" marks short spin-off episodes, specials on TVDB.
 		case lower == "mini" && nextLower == "anime":

@@ -22,8 +22,11 @@ garner rejects a release when:
 
 - it cannot tell which episode the release holds
 - the release does not hold the episode searched for
-- the name marks extra content instead of a regular episode
+- the name marks extra content instead of a regular episode, such as a season labelled `Extras`, `Bonus` or `Extended Clip`
+- the group name marks a raw release without subtitles, such as `Quay-Raws`
+- an upscale label follows the resolution, as in `1080p.AI.Enhanced`
 - the indexer files the release under another show, unless the name gives the year the show first aired. Indexers sometimes confuse a show with its remake or original of the same name, and the year tells them apart.
+- the release is a full Blu-ray disc, such as an ISO image or a BDMV folder. garner cannot import discs.
 - the release is a remux, an unchanged copy of a disc
 - its source is a DVD or a TV recording in standard definition
 - the name states one resolution, and it is below 720p or 2160p or higher
@@ -31,6 +34,8 @@ garner rejects a release when:
 - no preference of the profile has its resolution in its audio language
 - the profile has only `original`, and TheTVDB names no original language for the show
 - in an episode search, the library has the episode in the same or a better preference already. A better source alone, such as Blu-ray instead of web, does not replace a file. A season search judges packs without this rule. When garner imports a pack, the pack's other episodes keep their file if it meets the same or a better preference.
+
+A Blu-ray release that names a disc codec (`AVC`, `HEVC`, `VC-1` or `MPEG-2`) but no encoder (`x264` or `x265`) also counts as a full disc. This rule does not apply to rips or to German `DL` or `ML` releases, which often name only the codec. An explicit disc label such as `BD50` still counts.
 
 ## Only a last resort
 
@@ -47,7 +52,9 @@ A release is only a last resort when:
 
 ## The audio of a release
 
-garner takes a release's audio languages from the first of these that names any:
+`OmU`, `OmdU` and `OmeU` mean original audio with subtitles. For these releases, garner uses the show's original language even if the indexer reports the subtitle language as audio. If TheTVDB does not name the original language, garner rejects the release.
+
+Otherwise, garner takes a release's audio languages from the first of these that names any:
 
 1. the languages the indexer reports
 2. the languages the release's name states

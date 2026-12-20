@@ -66,6 +66,7 @@ type Claims struct {
 
 	Resolution []Claim[Resolution]
 	Source     []Claim[Source]
+	Video      []Claim[string] // video tags such as AVC and x264
 	Year       []Claim[int]
 	Group      []Claim[string]
 	Version    []Claim[int]
@@ -78,7 +79,7 @@ type Claims struct {
 	// which other languages are present.
 	Audio     []Claim[Language]
 	Subtitles []Claim[Language]
-	// Markers state multiple or dubbed tracks without naming languages.
+	// Markers describe audio tracks or subtitles.
 	Markers []Claim[Marker]
 }
 
@@ -163,12 +164,15 @@ const (
 	Dubbed     Marker = "dubbed"
 	MultiSubs  Marker = "multi-subs"
 	Subs       Marker = "subs"
+	OmU        Marker = "omu" // original audio with subtitles
 )
 
 type Flag string
 
 const (
 	Remux       Flag = "remux"
+	FullDisc    Flag = "full-disc"
+	Upscaled    Flag = "upscaled"
 	Repack      Flag = "repack"
 	Proper      Flag = "proper"
 	Internal    Flag = "internal"
