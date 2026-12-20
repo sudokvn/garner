@@ -196,7 +196,7 @@ func (s *Store) wanted(ctx context.Context, now time.Time, only int64, sc *Sched
 			continue
 		}
 		file, hasFile := f.files[e.ID]
-		if f.ignoredMissing(e.ID) {
+		if f.ignored[e.ID] {
 			continue
 		}
 		d := f.downloads[e.ID]
@@ -228,14 +228,6 @@ type facts struct {
 	searches  map[int64]searchOutcome // the latest search, whoever ran it
 	monitored map[int64]searchOutcome // the monitor's own latest search
 	ignored   map[int64]bool
-}
-
-// ignoredMissing reports whether an episode is ignored and has no file.
-// Recording a file ends the ignore in the same step; should an ignored
-// episode have a file all the same, it counts as the file it has.
-func (f facts) ignoredMissing(episodeID int64) bool {
-	_, hasFile := f.files[episodeID]
-	return f.ignored[episodeID] && !hasFile
 }
 
 // loadFacts loads the facts of every show, or of only that one.

@@ -133,7 +133,7 @@ func holds(d Download, episodeID int64, path string) bool {
 		return true
 	}
 	return slices.ContainsFunc(d.Import.Files, func(f ImportFile) bool {
-		return f.Target == path || slices.Contains(f.Episodes, episodeID)
+		return path != "" && f.Target == path || slices.Contains(f.Episodes, episodeID)
 	})
 }
 

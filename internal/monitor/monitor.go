@@ -177,6 +177,13 @@ func due(wanted []store.Wanted, paused map[int64]time.Time, now time.Time, recen
 // an upgrade, the search accepts only releases in a better tier than the
 // file's. It reports whether a download started.
 func (m *Service) get(ctx context.Context, w store.Wanted) bool {
+	// The user may have ignored a season while a long search was running.
+	if ignored, err := m.store.EpisodeIgnored(ctx, w.EpisodeID); err != nil {
+		m.log.Warn("monitor: check episode monitoring", "episode", w.EpisodeID, "err", err)
+		return false
+	} else if ignored {
+		return false
+	}
 	sr, err := m.search.Episode(ctx, w.EpisodeID)
 	if err != nil {
 		if ctx.Err() == nil {

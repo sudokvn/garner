@@ -154,7 +154,7 @@ func (q fileQuestion) lines(width int) []string {
 	lines := []string{gFailed + " " + sBold.Render("Delete the file of "+t.label+"?"), ""}
 	lines = append(lines, wrap(sNormal, strings.Join(about, " · "), room)...)
 	lines = append(lines, "")
-	lines = append(lines, means(fileAnswers[1], "removes the file and its subtitles from the library; garner may download the episode again")...)
+	lines = append(lines, means(fileAnswers[1], "removes the file and its subtitles from the library; garner may download the episode again under the show and season rules")...)
 	lines = append(lines, means(fileAnswers[2], "removes them too; garner then leaves the episode alone until you download a release by hand")...)
 	row := make([]string, len(fileAnswers))
 	for i, a := range fileAnswers {
@@ -235,11 +235,11 @@ func reportFileDeleted(msg fileDeletedMsg, f *flash) {
 func refreshLibrary() tea.Msg { return libraryStaleMsg{} }
 
 // ignoredNote says on the Episode screen what ignoring an episode means.
-const ignoredNote = "garner leaves this episode alone until you download a release by hand; s searches"
+const ignoredNote = "no automatic downloads or upgrades; m follows the show again, s searches"
 
 // withIgnored adds to an episode's state that the monitor ignores it:
 // before the state of a missing episode, so a narrow column keeps it, and
-// after a pipeline strip or a file's facts.
+// after a pipeline strip.
 func withIgnored(parts []part, after bool) []part {
 	switch {
 	case len(parts) == 0:

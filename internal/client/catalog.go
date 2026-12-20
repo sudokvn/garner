@@ -72,6 +72,12 @@ func (c *Client) SetMonitor(ctx context.Context, id int64, mode string) (api.Ser
 	return d, c.do(ctx, http.MethodPatch, "/api/v1/series/"+strconv.FormatInt(id, 10), map[string]string{"monitor": mode}, &d)
 }
 
+// SetMonitoring sets a season or episode to follow the show or be ignored.
+func (c *Client) SetMonitoring(ctx context.Context, id int64, choice api.MonitorChoice) (api.SeriesDetail, error) {
+	var d api.SeriesDetail
+	return d, c.do(ctx, http.MethodPut, "/api/v1/series/"+strconv.FormatInt(id, 10)+"/monitor", choice, &d)
+}
+
 // Refresh reloads a show from TVDB and TheXEM.
 func (c *Client) Refresh(ctx context.Context, id int64) (api.SeriesDetail, error) {
 	var d api.SeriesDetail

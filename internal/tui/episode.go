@@ -139,6 +139,16 @@ func (s *episodeScreen) update(msg tea.Msg) (screen, tea.Cmd) {
 		}
 		s.flash.info(gDone + " " + sNormal.Render("Failure cleared"))
 		return s, tea.Batch(s.apply(msg.download), s.show.reload())
+	case monitoringMsg:
+		if msg.from != s.show || msg.target.choice.EpisodeID != s.id {
+			return s, nil
+		}
+		s.busy = ""
+		cmd := s.show.monitoringChanged(msg, &s.flash)
+		if msg.err == nil && s.detail != nil {
+			s.detail.Ignored = msg.target.choice.Mode == api.MonitorIgnore
+		}
+		return s, tea.Batch(cmd, s.reload())
 	case fileDeletedMsg:
 		s.busy = ""
 		if errors.Is(msg.err, client.ErrUnauthorized) {
@@ -243,6 +253,8 @@ func (s *episodeScreen) key(key string) tea.Cmd {
 		return s.releases(true)
 	case "r":
 		return s.retryImport()
+	case "m":
+		return s.show.changeMonitoring(rowKey{episode: s.id}, &s.busy)
 	case "d":
 		if t, ok := s.fileTarget(); ok {
 			s.deleting.ask(t)
@@ -710,10 +722,11 @@ func (s *episodeScreen) bottom() string {
 	return joinKeys(
 		keySlot("x", "cancel", can(s, "x")),
 		keySlot("enter", "releases", can(s, "enter")),
-		keySlot("s", "new search", can(s, "s")),
-		keySlot("r", "retry import", can(s, "r")),
-		keySlot("c", "clear failure", can(s, "c")),
+		keySlot("s", "search", can(s, "s")),
+		monitorSlot(s.show.monitorTarget(rowKey{episode: s.id})),
 		keySlot("d", "delete file", can(s, "d")),
+		keySlot("r", "retry", can(s, "r")),
+		keySlot("c", "clear failure", can(s, "c")),
 		keyBar("A", "activity", "?", "help", "esc", "back"),
 	)
 }
@@ -726,6 +739,8 @@ func (s *episodeScreen) flashed() *flash { return &s.flash }
 // runs for it.
 func (s *episodeScreen) action(key, label string) (string, bool) {
 	switch key {
+	case "m":
+		return s.show.monitorTarget(rowKey{episode: s.id}).action()
 	case "d":
 		_, ok := s.fileTarget()
 		return label, ok
@@ -753,6 +768,7 @@ func (s *episodeScreen) help() (string, []string) {
 		"enter", "the last search's releases, without searching", "s", "search the episode again",
 		"r", "retry the import", "x", "cancel the download",
 		"c", "clear the latest download failure", "d", "delete the episode's file",
+		"m", "ignore the episode or follow the show again",
 	}
 }
 

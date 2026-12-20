@@ -67,6 +67,7 @@ type rowKey struct {
 // season is one season of the show's default order; number 0 holds the
 // specials and episodes the order does not place.
 type season struct {
+	ignored  bool
 	number   int
 	episodes []episodeRow
 }
@@ -167,6 +168,11 @@ func (s *showScreen) update(msg tea.Msg) (screen, tea.Cmd) {
 	case renamedMsg:
 		reportRenamed(msg, &s.flash)
 		return s, s.reload()
+	case monitoringMsg:
+		if msg.from == s {
+			s.busy = ""
+			return s, s.monitoringChanged(msg, &s.flash)
+		}
 	case fileCheckedMsg:
 		s.busy = ""
 		t := msg.target
@@ -232,13 +238,15 @@ func (s *showScreen) setDetail(d api.SeriesDetail) {
 	if _, remembered := s.sess.folded[s.id]; !remembered {
 		s.sess.folded[s.id] = s.initialFolding()
 	}
-	if !s.placed {
-		// Reopened with its folding remembered: start at the top.
-		s.placed = true
-		if rows := s.rows(); len(rows) > 0 {
-			s.cursor = rows[0]
-		}
+	// Removing an empty season rule removes its row. Repair the selection
+	// before the next key, even if the screen hasn't redrawn yet.
+	rows := s.rows()
+	if len(rows) == 0 {
+		s.cursor = rowKey{}
+	} else if !s.placed || !slices.Contains(rows, s.cursor) {
+		s.cursor = rows[0]
 	}
+	s.placed = true
 }
 
 // initialFolding unfolds one season of a show with several: the season of
@@ -283,6 +291,11 @@ func (s *showScreen) seasons() []season {
 	order := s.detail.Series.DefaultOrder
 	numbers := absoluteNumbers(s.detail)
 	bySeason := map[int]*season{}
+	// Keep the rule accessible even when a catalogue refresh temporarily
+	// leaves the season empty.
+	for _, n := range s.detail.IgnoredSeasons {
+		bySeason[int(n)] = &season{number: int(n), ignored: true}
+	}
 	for _, e := range s.detail.Episodes {
 		pos, ok := e.Numbers[order]
 		if !ok {
@@ -313,6 +326,16 @@ func (s *showScreen) seasons() []season {
 		return cmp.Compare(b.number, a.number)
 	})
 	return out
+}
+
+// emptySeason is a season rule that currently has no episodes to show.
+func (s *showScreen) emptySeason() bool {
+	if s.cursor.episode != 0 || s.detail == nil || !slices.Contains(s.detail.IgnoredSeasons, int64(s.cursor.season)) {
+		return false
+	}
+	return !slices.ContainsFunc(s.detail.Episodes, func(e api.Episode) bool {
+		return e.Numbers[s.detail.Series.DefaultOrder].Season == s.cursor.season
+	})
 }
 
 // gap is a blank display line between seasons; the cursor never rests
@@ -366,12 +389,15 @@ func (s *showScreen) key(key string) tea.Cmd {
 	case "tab", "shift+tab":
 		s.jumpSeason(key == "tab")
 	case "enter":
-		if s.cursor.episode == 0 && folded != nil {
+		if s.cursor.episode == 0 && folded != nil && !s.emptySeason() {
 			folded[s.cursor.season] = !folded[s.cursor.season]
 		} else if e, ok := s.cursorEpisode(); ok {
 			return s.open(e)
 		}
 	case "s":
+		if !can(s, "s") {
+			return nil
+		}
 		var next screen
 		switch e, ok := s.cursorEpisode(); {
 		case ok:
@@ -385,6 +411,8 @@ func (s *showScreen) key(key string) tea.Cmd {
 		return func() tea.Msg { return switchMsg{next} }
 	case "S":
 		s.askSearch()
+	case "m":
+		return s.changeMonitoring(s.cursor, &s.busy)
 	case "d":
 		if t, ok := s.fileTarget(); ok {
 			s.busy = "Checking the file of " + t.label + "…"
@@ -602,6 +630,8 @@ func (s *showScreen) action(key, label string) (string, bool) {
 		return label, false
 	}
 	switch key {
+	case "m":
+		return s.monitorTarget(s.cursor).action()
 	case "d":
 		_, ok := s.fileTarget()
 		return label, ok
@@ -614,7 +644,7 @@ func (s *showScreen) action(key, label string) (string, bool) {
 		if _, ok := s.cursorEpisode(); ok {
 			return "new search", true
 		}
-		return "search season", true // for its packs
+		return "search season", !s.emptySeason() // for its packs
 	}
 	return label, true
 }
@@ -624,6 +654,7 @@ func (s *showScreen) help() (string, []string) {
 		"enter", "open the episode", "s", "search the episode, or the season for packs",
 		"h l", "fold, unfold the season", "S", "search every missing episode and download",
 		"tab", "next season", "i", "show details",
+		"m", "ignore the episode or season, or follow the show again",
 		"d", "delete the episode's file",
 	}
 }
@@ -639,10 +670,10 @@ func (s *showScreen) bottom() string {
 	enter := s.enterLabel()
 	return joinKeys(
 		keySlot("enter", enter, enter != "" && row, enterLabels...),
-		keyBar("h l", "fold", "tab", "season"),
 		keySlot("s", search, row, "new search", "search season"),
-		keyBar("S", "search missing"),
+		monitorSlot(s.monitorTarget(s.cursor)),
 		keySlot("d", "delete file", can(s, "d")),
+		keyBar("S", "search missing", "h l", "fold", "tab", "season"),
 		keyBar("i", "show details", "A", "activity", "?", "help", "esc", "back"),
 	)
 }
@@ -674,7 +705,7 @@ var enterLabels = []string{"fold", "unfold", "search", "releases", "details"}
 func (s *showScreen) enterLabel() string {
 	e, ok := s.cursorEpisode()
 	switch {
-	case len(s.rows()) == 0:
+	case len(s.rows()) == 0 || s.emptySeason():
 		return ""
 	case !ok && s.cursor.episode == 0:
 		switch folded := s.sess.folded[s.id]; {
@@ -765,6 +796,9 @@ func (c showCols) seasonRow(se season, folded, selected bool) string {
 	if se.number == 0 {
 		name = "Specials"
 	}
+	if se.ignored {
+		name += " · ignored"
+	}
 	nameStyle := sBold
 	if folded {
 		nameStyle = sSubtle
@@ -775,8 +809,14 @@ func (c showCols) seasonRow(se season, folded, selected bool) string {
 }
 
 func seasonCounts(se season) string {
-	imported, aired, toCome := 0, 0, 0
+	if len(se.episodes) == 0 {
+		return "no episodes"
+	}
+	imported, aired, toCome, ignored := 0, 0, 0, 0
 	for _, e := range se.episodes {
+		if e.status.Ignored {
+			ignored++
+		}
 		switch {
 		// A file whose upgrade runs is still in the library.
 		case e.status.State == api.EpisodeImported || e.status.Size > 0:
@@ -791,14 +831,19 @@ func seasonCounts(se season) string {
 	if se.number == 0 {
 		return fmt.Sprintf("%d of %d in the library", imported, len(se.episodes))
 	}
-	if aired == 0 {
-		return fmt.Sprintf("%d to come", toCome)
+	var parts []string
+	if aired > 0 {
+		parts = append(parts, fmt.Sprintf("%d of %d", imported, aired))
 	}
-	s := fmt.Sprintf("%d of %d", imported, aired)
 	if toCome > 0 {
-		s += fmt.Sprintf(" · %d to come", toCome)
+		parts = append(parts, fmt.Sprintf("%d to come", toCome))
 	}
-	return s
+	if se.ignored && ignored < len(se.episodes) {
+		parts = append(parts, plural(len(se.episodes)-ignored, "exception"))
+	} else if !se.ignored && ignored > 0 {
+		parts = append(parts, fmt.Sprintf("%d ignored", ignored))
+	}
+	return strings.Join(parts, " · ")
 }
 
 func (c showCols) episodeRow(e episodeRow, d *api.SeriesDetail, now time.Time, selected bool) string {
@@ -831,7 +876,7 @@ func (c showCols) episodeRow(e episodeRow, d *api.SeriesDetail, now time.Time, s
 func episodeParts(e episodeRow, d *api.SeriesDetail, now time.Time) []part {
 	parts := rowParts(e, d, now)
 	if st := e.status; st.Ignored {
-		return withIgnored(parts, st.State == api.EpisodeImported || stripped(st.State, st.Download))
+		return withIgnored(parts, stripped(st.State, st.Download))
 	}
 	return parts
 }

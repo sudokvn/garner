@@ -10,13 +10,33 @@ LEFT JOIN episode_numbers n ON n.episode_id = e.id AND n.order_type = s.default_
 SELECT episode_id, path, size, tier, revision FROM episode_files;
 
 -- name: ListIgnoredEpisodes :many
-SELECT episode_id FROM ignored_episodes;
+SELECT episode_id FROM skipped_episodes;
 
 -- name: ListSeriesIgnoredEpisodes :many
-SELECT i.episode_id FROM ignored_episodes i JOIN episodes e ON e.id = i.episode_id WHERE e.series_id = ?;
+SELECT i.episode_id FROM skipped_episodes i JOIN episodes e ON e.id = i.episode_id WHERE e.series_id = ?;
 
 -- name: CountIgnoredEpisode :one
-SELECT count(*) FROM ignored_episodes WHERE episode_id = ?;
+SELECT count(*) FROM skipped_episodes WHERE episode_id = ?;
+
+-- name: ListIgnoredSeasons :many
+SELECT season FROM ignored_seasons WHERE series_id = ? ORDER BY season;
+
+-- name: IgnoreSeason :exec
+INSERT INTO ignored_seasons (series_id, season) VALUES (?, ?) ON CONFLICT DO NOTHING;
+
+-- name: UnignoreSeason :execrows
+DELETE FROM ignored_seasons WHERE series_id = ? AND season = ?;
+
+-- name: FollowInSeason :exec
+INSERT OR REPLACE INTO season_exceptions (episode_id, series_id, season)
+SELECT e.episode_id, e.series_id, e.season FROM episodes_in_ignored_seasons e WHERE e.episode_id = ?;
+
+-- name: ClearSeasonException :exec
+DELETE FROM season_exceptions WHERE episode_id = ?;
+
+-- name: ListSeasonEpisodes :many
+SELECT n.episode_id FROM episode_numbers n JOIN series s ON s.id = n.series_id
+WHERE n.series_id = ? AND n.season = ? AND n.order_type = s.default_order;
 
 -- name: IgnoreEpisode :exec
 INSERT INTO ignored_episodes (episode_id, ignored_at) VALUES (?, ?)

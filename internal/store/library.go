@@ -83,16 +83,16 @@ func (s *Store) summarise(ctx context.Context, now time.Time, only int64, sc *Sc
 			paths[i][file.Path] = true
 			sh.Bytes += file.Size
 		}
-		// An ignored episode is not wanted: it counts neither as aired nor
-		// as missing, and the monitor does not get it.
-		ignored := f.ignoredMissing(e.ID)
-		if regular && aired && !ignored {
+		// Ignoring an episode doesn't remove its file from the totals.
+		// Only ignored episodes without files are left out of the count.
+		ignored := f.ignored[e.ID]
+		if regular && aired && (!ignored || hasFile) {
 			sh.Aired++
 			if hasFile {
 				sh.Imported++
 			}
 		}
-		if regular && !aired && e.Aired.Valid && e.Aired.String != "" && (sh.NextAired == "" || e.Aired.String < sh.NextAired) {
+		if regular && !ignored && !aired && e.Aired.Valid && e.Aired.String != "" && (sh.NextAired == "" || e.Aired.String < sh.NextAired) {
 			sh.NextAired = e.Aired.String
 		}
 
