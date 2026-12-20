@@ -117,6 +117,12 @@ type EpisodeNumber struct {
 	Number    int64
 }
 
+type EpisodesInIgnoredSeason struct {
+	EpisodeID int64
+	SeriesID  int64
+	Season    int64
+}
+
 type FileChange struct {
 	Path     string
 	NewPath  string
@@ -126,6 +132,11 @@ type FileChange struct {
 type IgnoredEpisode struct {
 	EpisodeID int64
 	IgnoredAt int64
+}
+
+type IgnoredSeason struct {
+	SeriesID int64
+	Season   int64
 }
 
 type MonitorSearch struct {
@@ -192,6 +203,12 @@ type SeasonCandidate struct {
 	IndexerTvdbID    sql.NullInt64
 }
 
+type SeasonException struct {
+	EpisodeID int64
+	SeriesID  int64
+	Season    int64
+}
+
 type SeasonSearch struct {
 	ID         int64
 	SeriesID   int64
@@ -245,6 +262,10 @@ type SeriesTitle struct {
 	Source      string
 	SceneSeason sql.NullInt64
 	Note        sql.NullString
+}
+
+type SkippedEpisode struct {
+	EpisodeID int64
 }
 
 type SyncState struct {

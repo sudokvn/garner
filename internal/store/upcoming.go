@@ -51,7 +51,7 @@ func (s *Store) Upcoming(ctx context.Context, now time.Time, sc *Schedule) ([]ap
 	for _, e := range f.episodes {
 		n, listed := names[e.ID]
 		sr, ok := series[e.SeriesID]
-		if !listed || !ok || !e.Season.Valid || e.Season.Int64 < 1 || f.ignoredMissing(e.ID) {
+		if !listed || !ok || !e.Season.Valid || e.Season.Int64 < 1 || f.ignored[e.ID] {
 			// Ignored episodes are neither missing nor awaited.
 			continue
 		}

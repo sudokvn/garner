@@ -70,6 +70,19 @@ const (
 	MonitorOff = "off" // none; garner searches when asked
 )
 
+// MonitorChoice sets one episode or one regular season to follow the
+// show's mode or to stay out of automatic downloads and upgrades.
+type MonitorChoice struct {
+	EpisodeID int64  `json:"episode_id,omitempty"`
+	Season    int64  `json:"season,omitempty"`
+	Mode      string `json:"mode"`
+}
+
+const (
+	MonitorFollow = "follow"
+	MonitorIgnore = "ignore"
+)
+
 // MonitorModes lists the modes, the default first.
 var MonitorModes = []string{MonitorNew, MonitorAll, MonitorOff}
 
@@ -258,9 +271,9 @@ type EpisodeStatus struct {
 	EpisodeID int64 `json:"episode_id"`
 	// FileRevision identifies the file a client may ask to delete.
 	FileRevision string `json:"file_revision,omitempty"`
-	// Ignored keeps a missing episode out of automatic downloads.
+	// Ignored prevents automatic downloads and upgrades, even with a file.
 	Ignored bool `json:"ignored,omitempty"`
-	// State is one of the episode states, or empty for a special nobody
+	// State is empty for an ignored missing episode or a special nobody
 	// asked for.
 	State EpisodeState `json:"state"`
 	// Size and Tier describe the imported file: its size and the tier of
@@ -292,6 +305,8 @@ type SeriesDetail struct {
 	Issues []Issue `json:"issues"`
 	// Summary counts the show's episodes as the library does.
 	Summary Show `json:"summary"`
+	// IgnoredSeasons lists season rules, separate from episode exceptions.
+	IgnoredSeasons []int64 `json:"ignored_seasons,omitempty"`
 	// States holds every episode's state; Best lists the tiers no upgrade
 	// can beat, so clients can mark files below them.
 	States []EpisodeStatus `json:"states"`

@@ -10,6 +10,15 @@ import (
 	"database/sql"
 )
 
+const clearSeasonException = `-- name: ClearSeasonException :exec
+DELETE FROM season_exceptions WHERE episode_id = ?
+`
+
+func (q *Queries) ClearSeasonException(ctx context.Context, episodeID int64) error {
+	_, err := q.db.ExecContext(ctx, clearSeasonException, episodeID)
+	return err
+}
+
 const clearSeriesMonitorSearches = `-- name: ClearSeriesMonitorSearches :exec
 DELETE FROM monitor_searches WHERE episode_id IN (SELECT id FROM episodes WHERE series_id = ?)
 `
@@ -65,7 +74,7 @@ func (q *Queries) CountDownloadsByEpisode(ctx context.Context) ([]CountDownloads
 }
 
 const countIgnoredEpisode = `-- name: CountIgnoredEpisode :one
-SELECT count(*) FROM ignored_episodes WHERE episode_id = ?
+SELECT count(*) FROM skipped_episodes WHERE episode_id = ?
 `
 
 func (q *Queries) CountIgnoredEpisode(ctx context.Context, episodeID int64) (int64, error) {
@@ -100,6 +109,16 @@ func (q *Queries) DeleteSeries(ctx context.Context, id int64) (int64, error) {
 	return result.RowsAffected()
 }
 
+const followInSeason = `-- name: FollowInSeason :exec
+INSERT OR REPLACE INTO season_exceptions (episode_id, series_id, season)
+SELECT e.episode_id, e.series_id, e.season FROM episodes_in_ignored_seasons e WHERE e.episode_id = ?
+`
+
+func (q *Queries) FollowInSeason(ctx context.Context, episodeID int64) error {
+	_, err := q.db.ExecContext(ctx, followInSeason, episodeID)
+	return err
+}
+
 const ignoreEpisode = `-- name: IgnoreEpisode :exec
 INSERT INTO ignored_episodes (episode_id, ignored_at) VALUES (?, ?)
 ON CONFLICT (episode_id) DO UPDATE SET ignored_at = excluded.ignored_at
@@ -112,6 +131,20 @@ type IgnoreEpisodeParams struct {
 
 func (q *Queries) IgnoreEpisode(ctx context.Context, arg IgnoreEpisodeParams) error {
 	_, err := q.db.ExecContext(ctx, ignoreEpisode, arg.EpisodeID, arg.IgnoredAt)
+	return err
+}
+
+const ignoreSeason = `-- name: IgnoreSeason :exec
+INSERT INTO ignored_seasons (series_id, season) VALUES (?, ?) ON CONFLICT DO NOTHING
+`
+
+type IgnoreSeasonParams struct {
+	SeriesID int64
+	Season   int64
+}
+
+func (q *Queries) IgnoreSeason(ctx context.Context, arg IgnoreSeasonParams) error {
+	_, err := q.db.ExecContext(ctx, ignoreSeason, arg.SeriesID, arg.Season)
 	return err
 }
 
@@ -157,7 +190,7 @@ func (q *Queries) ListEpisodeFiles(ctx context.Context) ([]ListEpisodeFilesRow, 
 }
 
 const listIgnoredEpisodes = `-- name: ListIgnoredEpisodes :many
-SELECT episode_id FROM ignored_episodes
+SELECT episode_id FROM skipped_episodes
 `
 
 func (q *Queries) ListIgnoredEpisodes(ctx context.Context) ([]int64, error) {
@@ -173,6 +206,33 @@ func (q *Queries) ListIgnoredEpisodes(ctx context.Context) ([]int64, error) {
 			return nil, err
 		}
 		items = append(items, episode_id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listIgnoredSeasons = `-- name: ListIgnoredSeasons :many
+SELECT season FROM ignored_seasons WHERE series_id = ? ORDER BY season
+`
+
+func (q *Queries) ListIgnoredSeasons(ctx context.Context, seriesID int64) ([]int64, error) {
+	rows, err := q.db.QueryContext(ctx, listIgnoredSeasons, seriesID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []int64
+	for rows.Next() {
+		var season int64
+		if err := rows.Scan(&season); err != nil {
+			return nil, err
+		}
+		items = append(items, season)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
@@ -361,6 +421,39 @@ func (q *Queries) ListSearchOutcomes(ctx context.Context) ([]ListSearchOutcomesR
 	return items, nil
 }
 
+const listSeasonEpisodes = `-- name: ListSeasonEpisodes :many
+SELECT n.episode_id FROM episode_numbers n JOIN series s ON s.id = n.series_id
+WHERE n.series_id = ? AND n.season = ? AND n.order_type = s.default_order
+`
+
+type ListSeasonEpisodesParams struct {
+	SeriesID int64
+	Season   int64
+}
+
+func (q *Queries) ListSeasonEpisodes(ctx context.Context, arg ListSeasonEpisodesParams) ([]int64, error) {
+	rows, err := q.db.QueryContext(ctx, listSeasonEpisodes, arg.SeriesID, arg.Season)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []int64
+	for rows.Next() {
+		var episode_id int64
+		if err := rows.Scan(&episode_id); err != nil {
+			return nil, err
+		}
+		items = append(items, episode_id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSeriesBusyDownloads = `-- name: ListSeriesBusyDownloads :many
 SELECT d.id, d.episode_id, d.title, d.indexer, d.link, d.size, d.verdict, d.tier, d.manual, d.state, d.detail, d.job_id, d.progress, d.time_left, d.storage, d.failure, d.retryable, d.stages, d.created_at, d.updated_at, d.import_state, d.import_detail, d.import_recovery, d.import_files, d.import_updated_at, d.import_notes, d.reasons, d.decisive, d.replaces, d.acknowledged_at, d.search_season, d.posting, d.stopped, d.failure_summary, d.episodes FROM downloads d JOIN episodes e ON e.id = d.episode_id
 WHERE e.series_id = ?
@@ -532,7 +625,7 @@ func (q *Queries) ListSeriesFiles(ctx context.Context, seriesID int64) ([]ListSe
 }
 
 const listSeriesIgnoredEpisodes = `-- name: ListSeriesIgnoredEpisodes :many
-SELECT i.episode_id FROM ignored_episodes i JOIN episodes e ON e.id = i.episode_id WHERE e.series_id = ?
+SELECT i.episode_id FROM skipped_episodes i JOIN episodes e ON e.id = i.episode_id WHERE e.series_id = ?
 `
 
 func (q *Queries) ListSeriesIgnoredEpisodes(ctx context.Context, seriesID int64) ([]int64, error) {
@@ -603,4 +696,21 @@ DELETE FROM ignored_episodes WHERE episode_id = ?
 func (q *Queries) UnignoreEpisode(ctx context.Context, episodeID int64) error {
 	_, err := q.db.ExecContext(ctx, unignoreEpisode, episodeID)
 	return err
+}
+
+const unignoreSeason = `-- name: UnignoreSeason :execrows
+DELETE FROM ignored_seasons WHERE series_id = ? AND season = ?
+`
+
+type UnignoreSeasonParams struct {
+	SeriesID int64
+	Season   int64
+}
+
+func (q *Queries) UnignoreSeason(ctx context.Context, arg UnignoreSeasonParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, unignoreSeason, arg.SeriesID, arg.Season)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }

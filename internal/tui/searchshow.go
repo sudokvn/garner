@@ -33,6 +33,9 @@ func (s *showScreen) missingCount() (missing, cancelled int) {
 			continue
 		}
 		for _, e := range se.episodes {
+			if e.status.Ignored {
+				continue
+			}
 			switch e.status.State {
 			case api.EpisodeNotSearched, api.EpisodeWaiting, api.EpisodeFailed:
 				missing++

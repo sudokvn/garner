@@ -219,10 +219,10 @@ func TestPaletteOffersWhatRuns(t *testing.T) {
 	}})
 	for _, id := range []int64{101, 102, 103, 104} {
 		show.cursor = rowKey{season: 1, episode: id}
-		check(fmt.Sprintf("Show, episode %d", id), show, show.bottom(), "enter", "s", "d")
+		check(fmt.Sprintf("Show, episode %d", id), show, show.bottom(), "enter", "s", "d", "m")
 	}
 	show.cursor = rowKey{season: 1}
-	check("Show, season row", show, show.bottom(), "s", "d")
+	check("Show, season row", show, show.bottom(), "s", "d", "m")
 
 	episode := newEpisode(sess, show, 101)
 	episode.detail = &api.EpisodeDetail{}
@@ -231,7 +231,7 @@ func TestPaletteOffersWhatRuns(t *testing.T) {
 	episode.id = 103 // searched, nothing downloaded
 	check("Episode, searched", episode, episode.bottom(), "x", "enter", "s", "r", "c")
 	episode.id = 999 // not in the show as loaded
-	check("Episode, show without it", episode, episode.bottom(), "x", "enter", "s", "r", "c")
+	check("Episode, show without it", episode, episode.bottom(), "x", "enter", "s", "r", "c", "m")
 	episode.id = 101
 	for name, downloads := range map[string][]api.Download{
 		"never downloaded": nil,
@@ -243,7 +243,7 @@ func TestPaletteOffersWhatRuns(t *testing.T) {
 		"imported":         {{State: api.Completed, Import: api.Import{State: api.ImportDone}}},
 	} {
 		episode.detail = &api.EpisodeDetail{Downloads: downloads}
-		check("Episode, "+name, episode, episode.bottom(), "x", "enter", "s", "r", "c", "d")
+		check("Episode, "+name, episode, episode.bottom(), "x", "enter", "s", "r", "c", "d", "m")
 	}
 
 	library := newLibrary(sess)

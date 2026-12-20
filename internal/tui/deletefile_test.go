@@ -383,7 +383,7 @@ func TestIgnoredEpisode(t *testing.T) {
 	}
 	episode.id, episode.detail = 102, &api.EpisodeDetail{Ignored: true}
 	view := ansi.Strip(a.screen.view(120, 36))
-	if !strings.Contains(view, "Ignored  garner leaves this episode alone until you download a release by hand; s searches") || !can(episode, "s") {
+	if !strings.Contains(view, "Ignored  no automatic downloads or upgrades; m follows the show again, s searches") || !can(episode, "s") {
 		t.Errorf("the Episode screen does not say the episode is ignored, or does not search:\n%s", view)
 	}
 }

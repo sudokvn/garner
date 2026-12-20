@@ -67,7 +67,8 @@ func (s *Server) handleGetEpisode(w http.ResponseWriter, r *http.Request) {
 	}
 	if found {
 		out.File = &api.EpisodeFile{Path: f.Path, Size: f.Size, Revision: f.Revision, Identity: guard.Identity(f.Path)}
-	} else if out.Ignored, err = s.store.EpisodeIgnored(ctx, id); err != nil {
+	}
+	if out.Ignored, err = s.store.EpisodeIgnored(ctx, id); err != nil {
 		s.internalError(w, "load episode monitoring", err)
 		return
 	}

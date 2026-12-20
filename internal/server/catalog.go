@@ -24,6 +24,7 @@ func (s *Server) catalogRoutes(mux router) {
 	mux.Handle("POST /api/v1/series", s.needCatalog(s.handleAddSeries))
 	mux.Handle("GET /api/v1/series/{id}", s.needCatalog(s.handleGetSeries))
 	mux.Handle("PATCH /api/v1/series/{id}", http.HandlerFunc(s.handleUpdateSeries))
+	mux.Handle("PUT /api/v1/series/{id}/monitor", http.HandlerFunc(s.handleSetMonitoring))
 	mux.Handle("POST /api/v1/series/{id}/refresh", s.needCatalog(s.handleRefreshSeries))
 	mux.Handle("DELETE /api/v1/series/{id}", http.HandlerFunc(s.handleDeleteSeries))
 }
@@ -208,6 +209,10 @@ func (s *Server) seriesDetail(w http.ResponseWriter, r *http.Request, id int64) 
 		Profile: profile.Name, Rules: profile.Describe(), Profiles: s.profileInfos(d.Series), LanguageName: catalog.LanguageName(d.Series.OriginalLanguage), LanguageNote: selection.OriginalNote(profile, original),
 		URL: catalog.SeriesURL(d.Series.Slug, d.Series.ID), MonitorOff: s.monitorOff(), TypeFolders: s.typeFolders(),
 	}
+	if detail.IgnoredSeasons, err = s.store.IgnoredSeasons(r.Context(), id); err != nil {
+		s.internalError(w, "load ignored seasons", err)
+		return api.SeriesDetail{}, false
+	}
 	if folder, err := importer.ShowFolder(s.cfg.Library, d.Series); err == nil {
 		detail.Folder = folder
 	}
@@ -217,6 +222,34 @@ func (s *Server) seriesDetail(w http.ResponseWriter, r *http.Request, id int64) 
 		}
 	}
 	return detail, true
+}
+
+// handleSetMonitoring sets an explicit choice, so a retried request never
+// toggles the setting back.
+func (s *Server) handleSetMonitoring(w http.ResponseWriter, r *http.Request) {
+	id, ok := seriesID(w, r)
+	if !ok {
+		return
+	}
+	var c api.MonitorChoice
+	if err := readJSON(r, &c); err != nil || c.EpisodeID < 0 || c.Season < 0 || (c.EpisodeID == 0) == (c.Season == 0) ||
+		c.Mode != api.MonitorIgnore && c.Mode != api.MonitorFollow {
+		writeError(w, http.StatusBadRequest, "name either an episode or a regular season and choose ignore or follow")
+		return
+	}
+	err := s.store.SetMonitoring(r.Context(), id, c, s.now())
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		writeError(w, http.StatusNotFound, "the episode or season is not in this show")
+	case errors.Is(err, store.ErrBusy):
+		writeError(w, http.StatusConflict, "a download or import is running for this episode or season; try again when it finishes")
+	case err != nil:
+		s.internalError(w, "change episode monitoring", err)
+	default:
+		s.events.publish(Event{Type: api.EventSeriesUpdated, Data: api.SeriesChanged{ID: id}})
+		s.wakeMonitor()
+		s.writeSeries(w, r, id, http.StatusOK)
+	}
 }
 
 // handleUpdateSeries changes any of a show's profile, type and monitor mode.
