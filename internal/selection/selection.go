@@ -273,8 +273,24 @@ func judge(ctx Context, r Release) Evaluation {
 		rejects = append(rejects, "the indexer files it under another show")
 	}
 
-	if slices.ContainsFunc(r.Claims.Flags, func(f release.Claim[release.Flag]) bool { return f.Value == release.Remux }) {
-		rejects = append(rejects, "remux; remuxes are skipped")
+	if r.Claims.FullBluRay() {
+		rejects = append(rejects, "a full Blu-ray disc; garner cannot import discs")
+	}
+	if slices.ContainsFunc(r.Claims.Group, func(g release.Claim[string]) bool {
+		name := strings.ToLower(g.Value)
+		return strings.HasPrefix(name, "raws-") || len(name) > len("raws") && strings.HasSuffix(name, "raws")
+	}) {
+		rejects = append(rejects, "the group name marks a raw release without subtitles")
+	}
+	for _, f := range r.Claims.Flags {
+		switch f.Value {
+		case release.Remux:
+			rejects = append(rejects, "remux; remuxes are skipped")
+		case release.Upscaled:
+			rejects = append(rejects, "upscaled video; the stated resolution is not the original resolution")
+		case release.Proper, release.Repack:
+			e.rank.fixes++
+		}
 	}
 	source, _ := release.Value(r.Claims.Source)
 	switch source {
@@ -294,9 +310,8 @@ func judge(ctx Context, r Release) Evaluation {
 		rejects = append(rejects, fmt.Sprintf("%s is below 720p", res))
 	}
 
-	audio, why, markers := decideAudio(ctx, r)
-	e.Audio = audio
-	e.rank.assumed = len(audio) > 0 && len(r.IndexerLanguages) == 0 && len(r.Claims.Audio) == 0
+	audio, why, markers, assumed := decideAudio(ctx, r)
+	e.Audio, e.rank.assumed = audio, assumed
 	switch {
 	case len(ctx.Profile.Tiers) == 0:
 		rejects = append(rejects, "the profile wants the show's original language, which TVDB does not name")
@@ -338,6 +353,8 @@ func judge(ctx Context, r Release) Evaluation {
 		if res < 1080 {
 			e.rank.tier++
 		}
+	case why != "":
+		rejects = append(rejects, why)
 	default:
 		rejects = append(rejects, fmt.Sprintf("no %s audio named", ctx.Profile.Wanted()))
 	}
@@ -369,11 +386,6 @@ func judge(ctx Context, r Release) Evaluation {
 	default:
 		e.Verdict, e.Reasons, e.Decisive = api.Accept, slices.Concat(info, notes), len(info)
 	}
-	for _, f := range r.Claims.Flags {
-		if f.Value == release.Proper || f.Value == release.Repack {
-			e.rank.fixes++
-		}
-	}
 	if v, ok := release.Value(r.Claims.Version); ok == release.Unambiguous {
 		e.rank.fixes += v
 	}
@@ -397,20 +409,24 @@ func (e *Evaluation) verify(ctx Context) {
 	}
 }
 
-// decideAudio settles the audio languages from one source: the indexer's
-// when it reports any, otherwise the name's, otherwise the show's original
-// language, as names leave it unmarked. The file check after download
-// catches a wrong guess. why explains the result; markers reports dual,
-// multi or dubbed marks.
-func decideAudio(ctx Context, r Release) (audio []release.Language, why string, markers bool) {
+// decideAudio takes the indexer's languages unless the name says OmU.
+// Otherwise the name fills in missing languages. Only the final fallback
+// assumes the show's original audio. markers reports dual, multi or dubbed.
+func decideAudio(ctx Context, r Release) (audio []release.Language, why string, markers, assumed bool) {
 	for _, m := range r.Claims.Markers {
 		switch m.Value {
+		case release.OmU:
+			// An indexer may report the subtitle language as audio.
+			if ctx.Original == "" {
+				return nil, "OmU means original audio with subtitles, but the show's original language is unknown", false, false
+			}
+			return []release.Language{ctx.Original}, fmt.Sprintf("OmU means original %s audio with subtitles", ctx.Original.Name()), false, false
 		case release.DualAudio, release.MultiAudio, release.Dubbed:
 			markers = true
 		}
 	}
 	if len(r.IndexerLanguages) > 0 {
-		return r.IndexerLanguages, fmt.Sprintf("%s audio, as the indexer reports", languageList(r.IndexerLanguages)), markers
+		return r.IndexerLanguages, fmt.Sprintf("%s audio, as the indexer reports", languageList(r.IndexerLanguages)), markers, false
 	}
 	var named []release.Language
 	for _, a := range r.Claims.Audio {
@@ -427,16 +443,16 @@ func decideAudio(ctx Context, r Release) (audio []release.Language, why string, 
 		if markers {
 			why += ", possibly with others"
 		}
-		return named, why, markers
+		return named, why, markers, false
 	}
 	// Marks without languages say there is more than the original audio;
 	// when the profile wants another language, the audio stays unknown and
 	// the release can only be a last resort.
 	if ctx.Original == "" || markers && !ctx.Profile.Has(ctx.Original) {
-		return nil, "", markers
+		return nil, "", markers, false
 	}
 	name := ctx.Original.Name()
-	return []release.Language{ctx.Original}, fmt.Sprintf("%s audio assumed, because the show is %s and the name names no language; checked after download", name, name), markers
+	return []release.Language{ctx.Original}, fmt.Sprintf("%s audio assumed, because the show is %s and the name names no language; checked after download", name, name), markers, true
 }
 
 // bestTier is the first tier whose language the audio has and whose

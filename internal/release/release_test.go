@@ -157,6 +157,10 @@ var cases = []struct {
 		Series: "Example Saga", Numbering: "E111", Resolution: "1080p", Source: "bluray", Group: "GRP"}},
 	{"Example.Saga.S02E001.Ger.Eng.Sub.AAC.1080p.CR.WEB.H264-GRP", summary{
 		Series: "Example Saga", Numbering: "S02E01", Resolution: "1080p", Source: "web", Group: "GRP", Services: "crunchyroll", Subtitles: "de,en"}},
+	{"Example.Saga.S02E01.German.OmU.1080p.WEB-GRP", summary{
+		Series: "Example Saga", Numbering: "S02E01", Resolution: "1080p", Source: "web", Group: "GRP", Subtitles: "de", Markers: "omu"}},
+	{"Example.Saga.S02E01.OmeU.1080p.WEB-GRP", summary{
+		Series: "Example Saga", Numbering: "S02E01", Resolution: "1080p", Source: "web", Group: "GRP", Subtitles: "en", Markers: "omu"}},
 	{"Example.Saga.2017.S02E01.German.Subbed.ANiME.AAC.1080p.CR.WEB.H264-GRP", summary{
 		Series: "Example Saga", Numbering: "S02E01", Resolution: "1080p", Source: "web", Year: "2017", Group: "GRP", Services: "crunchyroll", Subtitles: "de"}},
 	{"Example.Saga.S02E01.The.Battle.Begins.1080p.CR.WEB-DL.JPN.AAC2.0.H.264.MSubs-GRP", summary{

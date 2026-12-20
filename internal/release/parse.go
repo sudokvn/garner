@@ -109,6 +109,7 @@ func (p *parser) parse() {
 	p.trailing, p.packed = -1, -1
 	p.titleEnd = p.title(p.leadingGroup())
 	p.numberAt = p.dashNumberAt()
+	p.formatTags()
 	p.trailingGroup()
 	for i := p.titleEnd; i < len(p.toks); i++ {
 		if !p.used[i] {
@@ -345,6 +346,20 @@ func (p *parser) claim(i int) {
 		case i == p.trailing || i == p.numberAt && t.dash != noDash:
 			p.animeEpisodes(i)
 		}
+	case kWord:
+		// These words can also belong to a series or episode title.
+		if n := p.c.Numbering; len(n) > 0 && len(n[len(n)-1].Episodes) == 0 {
+			switch strings.ToLower(t.text) {
+			case "extras", "bonus":
+				p.c.Extras = append(p.c.Extras, Claim[string]{strings.ToUpper(t.text), span})
+			case "extended":
+				if p.nextWord(i, "clip") {
+					p.c.Extras = append(p.c.Extras, Claim[string]{"EXTENDED CLIP", Span{t.start, p.toks[i+1].end}})
+				}
+			}
+		}
+	case kVideo:
+		p.c.Video = append(p.c.Video, Claim[string]{strings.ToLower(t.text), span})
 	case kSpecial:
 		p.c.Extras = append(p.c.Extras, Claim[string]{strings.ToUpper(t.text), span})
 	case kResolution:
@@ -372,7 +387,10 @@ func (p *parser) claim(i int) {
 	case kSubLang:
 		p.c.Subtitles = append(p.c.Subtitles, Claim[Language]{t.lang, span})
 	case kSubWord:
-		p.c.Markers = append(p.c.Markers, Claim[Marker]{Subs, span})
+		p.c.Markers = append(p.c.Markers, Claim[Marker]{t.marker, span})
+		if t.lang != "" {
+			p.c.Subtitles = append(p.c.Subtitles, Claim[Language]{t.lang, span})
+		}
 	case kDubWord:
 		p.c.Markers = append(p.c.Markers, Claim[Marker]{Dubbed, span})
 	case kMarker:
@@ -625,7 +643,8 @@ func (p *parser) languageRun(i int) {
 	switch {
 	case j < len(p.toks) && p.toks[j].kind == kSubWord:
 		target = &p.c.Subtitles
-		p.used[j] = true
+		// OmU also states the audio is original. Keep it for claim.
+		p.used[j] = p.toks[j].marker != OmU
 	case j < len(p.toks) && p.toks[j].kind == kDubWord:
 		p.used[j] = true
 	case !strong, p.wordAt(j):
